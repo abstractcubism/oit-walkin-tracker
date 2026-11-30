@@ -11,8 +11,10 @@ const SECRET = 'test-secret-0123456789';
 const listen = (srv) => new Promise((r) => srv.listen(0, '127.0.0.1', () => r(`http://127.0.0.1:${srv.address().port}`)));
 const readBody = (req) => new Promise((r) => { let b = ''; req.on('data', (c) => { b += c; }); req.on('end', () => r(b)); });
 
-// In-memory stand-in for apps-script/Code.gs: one tab, rows matched on column A.
+// In-memory stand-in for apps-script/Code.gs: rows matched on column A. The Walk-ins tab is
+// `sheet`; the Activity tab is `activityTab`.
 const sheet = { headers: null, rows: [], calls: [], down: false };
+const activityTab = { headers: null, rows: [] };
 const fakeScript = http.createServer(async (req, res) => {
   const body = await readBody(req);
   const send = (o) => { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(o)); };
@@ -20,15 +22,16 @@ const fakeScript = http.createServer(async (req, res) => {
   const r = JSON.parse(body);
   sheet.calls.push(r.action);
   if (r.secret !== SECRET) return send({ ok: false, error: 'Wrong or missing secret.' });
-  if (r.action === 'setup') { sheet.headers = r.headers; return send({ ok: true }); }
+  const tab = r.tab === 'Activity' ? activityTab : sheet;
+  if (r.action === 'setup') { tab.headers = r.headers; return send({ ok: true }); }
   if (r.action === 'upsert') {
     for (const row of r.rows) {
-      const i = sheet.rows.findIndex((x) => String(x[0]) === String(row[0]));
-      if (i >= 0) sheet.rows[i] = row; else sheet.rows.push(row);
+      const i = tab.rows.findIndex((x) => String(x[0]) === String(row[0]));
+      if (i >= 0) tab.rows[i] = row; else tab.rows.push(row);
     }
     return send({ ok: true });
   }
-  if (r.action === 'read') return send({ ok: true, headers: sheet.headers, rows: sheet.rows });
+  if (r.action === 'read') return send({ ok: true, headers: tab.headers, rows: tab.rows });
   return send({ ok: false, error: 'Unknown action' });
 });
 
@@ -77,6 +80,27 @@ test('new walk-ins are added and changes update the same row', async () => {
   assert.equal(cell(id, 'Status'), 'claimed');
   assert.equal(cell(id, 'Ticket'), 'INC0012345');
   assert.equal(cell(id, 'Claimed by'), 'c@oit.rutgers.edu');
+});
+
+test('activity log entries go to the Activity tab, in order, once each', async () => {
+  const walkins = require('../src/walkins');
+  const id = addWalkin('act1');
+  walkins.act(id, 'claim', 'c@oit.rutgers.edu');
+  walkins.act(id, 'update', 'c@oit.rutgers.edu', { ticket: 'INC0077777', notes: 'secret note' });
+  assert.equal(sheets.status().activityQueued, 3);
+  await sheets.flush(true);
+  assert.deepEqual(activityTab.headers, sheets.EVENT_HEADERS);
+  const mine = activityTab.rows.filter((r) => r[1] === id);
+  assert.deepEqual(mine.map((r) => [r[3], r[4], r[6]]), [
+    ['c@oit.rutgers.edu', 'Dashboard', 'Claimed it'],
+    ['c@oit.rutgers.edu', 'Dashboard', 'Added ticket INC0077777'],
+    ['c@oit.rutgers.edu', 'Dashboard', 'Edited the notes'],
+  ]);
+  assert.ok(!JSON.stringify(activityTab.rows).includes('secret note'));
+  assert.equal(sheets.status().activityQueued, 0);
+  const before = activityTab.rows.length;
+  await sheets.flush(true);
+  assert.equal(activityTab.rows.length, before, 'nothing is sent twice');
 });
 
 test('Slack bookkeeping alone does not queue a resend', () => {

@@ -25,4 +25,17 @@ const COLUMNS = [
 ];
 const HEADERS = COLUMNS.map(([, h]) => h);
 
-module.exports = { COLUMNS, HEADERS };
+// The Activity tab: one row per entry in a walk-in's activity log (who opened or changed it).
+// Column A is the entry's own ID. Rows are only added, never changed.
+const EVENT_COLUMNS = [
+  ['id', 'Entry ID'],
+  ['walkin_id', 'Walk-in ID'],
+  ['at', 'When'],
+  ['actor', 'Who'],
+  ['via', 'From'],
+  ['action', 'Action'],
+  ['text', 'What happened'],
+];
+const EVENT_HEADERS = EVENT_COLUMNS.map(([, h]) => h);
+
+module.exports = { COLUMNS, HEADERS, EVENT_COLUMNS, EVENT_HEADERS };

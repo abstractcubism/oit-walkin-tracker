@@ -6,6 +6,7 @@ const { db, now, parseOptions, parseOptionHelp, isOtherOption, getSetting, setSe
 const auth = require('./auth');
 const slack = require('./slack');
 const walkins = require('./walkins');
+const activity = require('./activity');
 const sheets = require('./sheets');
 const { startRetention } = require('./retention');
 
@@ -238,6 +239,7 @@ app.post('/api/kiosk/walkins', auth.requireDevice, (req, res) => {
                         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
     .run(req.device.location_id, req.device.id, netid || null, netid ? (name || null) : name, netid ? null : email,
       issueType || null, description || null, slack.enabled() ? 'pending' : 'off');
+  activity.record(r.lastInsertRowid, 'checked_in', { via: 'ipad' });
   slack.kick();
   res.json({ ok: true, id: Number(r.lastInsertRowid) });
 });
@@ -251,6 +253,7 @@ app.post('/api/kiosk/walkins/:id/self-solved', auth.requireDevice, (req, res) =>
                         WHERE id=? AND device_id=? AND status='waiting' AND created_at >= ?`)
     .run(now(), Number(req.params.id), req.device.id, since);
   if (r.changes === 0) return bad(res, 'A consultant already has you. Let them know you\'re all set.', 409);
+  activity.record(req.params.id, 'left', { via: 'ipad', detail: 'self_solved' });
   slack.changed(req.params.id);
   res.json({ ok: true });
 });
@@ -266,6 +269,7 @@ app.post('/api/kiosk/walkins/:id/consent', auth.requireDevice, (req, res) => {
                         WHERE id=? AND device_id=? AND status IN ('waiting','claimed') AND created_at >= ? AND consent IS NULL`)
     .run(now(), Number(req.params.id), req.device.id, since);
   if (r.changes === 0) return bad(res, 'This check-in can\'t be changed here any more. Let your consultant know.', 409);
+  activity.record(req.params.id, 'consent', { via: 'ipad', detail: 'phone' });
   res.json({ ok: true });
 });
 
@@ -352,7 +356,9 @@ app.get('/api/walkins', auth.requireUser, (req, res) => {
 app.get('/api/walkins/:id', auth.requireUser, (req, res) => {
   const w = db.prepare(`${WALKIN_SELECT} WHERE w.id = ?`).get(Number(req.params.id));
   if (!w) return bad(res, 'Walk-in not found.', 404);
-  res.json(w);
+  // Opening a walk-in shows its personal details, so it goes in the activity log.
+  activity.viewed(w.id, req.user.email);
+  res.json({ ...w, activity: activity.list(w.id) });
 });
 
 // One endpoint for every state change. The rules live in walkins.js, shared with Slack.
@@ -360,7 +366,7 @@ app.post('/api/walkins/:id/:action', auth.requireUser, (req, res) => {
   const result = walkins.act(req.params.id, req.params.action, req.user.email, req.body);
   if (result.error) return bad(res, result.error, result.code);
   slack.changed(req.params.id);
-  res.json(walkins.get(req.params.id));
+  res.json({ ...walkins.get(req.params.id), activity: activity.list(req.params.id) });
 });
 
 // ---------- Reports ----------

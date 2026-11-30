@@ -16,7 +16,9 @@ const modes = { 'apps-script': '../src/sheets/apps-script', 'service-account': '
   // Header list comes from the sync module's column map, without opening the database.
   const headers = require('../src/sheets/columns').HEADERS;
   await t.setup(headers);
-  console.log('Header row and protection are in place.');
+  const { EVENT_HEADERS } = require('../src/sheets/columns');
+  await t.setup(EVENT_HEADERS, s.activityTab);
+  console.log(`Header rows and protection are in place (tabs "${s.tab}" and "${s.activityTab}").`);
   const { headers: got, rows } = await t.readAll();
   const same = headers.every((h, i) => got[i] === h);
   console.log(`The tab has ${rows.length} walk-in rows. Header row ${same ? 'matches' : `does NOT match: ${JSON.stringify(got)}`}.`);

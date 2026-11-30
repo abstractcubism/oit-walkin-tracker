@@ -63,6 +63,8 @@ const config = {
   sheets: {
     mode: (process.env.SHEETS_MODE || 'off').trim().toLowerCase(), // off | apps-script | service-account
     tab: process.env.SHEETS_TAB || 'Walk-ins',
+    // Second tab with every walk-in's activity log (who opened or changed it, and when).
+    activityTab: process.env.SHEETS_ACTIVITY_TAB || 'Activity',
     // false leaves NetID, name, email, description and notes out of the Sheet.
     includePersonal: process.env.SHEETS_INCLUDE_PERSONAL !== 'false',
     pushSeconds: Number(process.env.SHEETS_PUSH_SECONDS || 5),

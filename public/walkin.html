@@ -22,8 +22,18 @@
   .ticket input { font-size: 1.2rem; width: 200px; text-transform: uppercase; }
   .form-ok { color: var(--ink); font-weight: 600; }
   .form-no { color: var(--scarlet); font-weight: 600; }
+  .log h2 { margin: 0 0 12px; font-size: 1.15rem; }
+  .log ol { list-style: none; margin: 0; padding: 0; }
+  .log li { display: grid; grid-template-columns: 130px 200px 1fr; gap: 4px 16px; padding: 8px 0; border-top: 1px solid var(--line); }
+  .log li:first-child { border-top: 0; }
+  .log .who { font-weight: 600; overflow-wrap: anywhere; }
+  .log li.view, .log li.view .who { color: var(--muted); font-weight: 400; }
   .grid { display: grid; grid-template-columns: 3fr 2fr; gap: 16px; align-items: start; }
-  @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } dl { grid-template-columns: 110px 1fr; } }
+  @media (max-width: 760px) {
+    .grid { grid-template-columns: 1fr; } dl { grid-template-columns: 110px 1fr; }
+    .log li { grid-template-columns: auto 1fr; gap: 2px 12px; }
+    .log li > :last-child { grid-column: 1 / -1; }
+  }
 </style>
 </head>
 <body>
@@ -159,7 +169,22 @@ function render(w) {
           w.ticket ? el('a', { class: 'sn', href: servicenowLink(me.servicenowUrl, w.ticket), target: '_blank', rel: 'noopener' }, `Open ${w.ticket} in ServiceNow`, el('span', { 'aria-hidden': 'true' }, ' ↗'), el('span', { class: 'sr-only' }, ' (opens in a new tab)')) : null),
         el('div', { style: 'margin-top:16px' },
           el('label', { for: 'notes' }, 'Notes'), notes,
-          el('button', { style: 'margin-top:8px', onclick: async () => { if (await act('update', { notes: notes.value })) toast('Notes saved'); } }, 'Save notes'))))].filter(Boolean));
+          el('button', { style: 'margin-top:8px', onclick: async () => { if (await act('update', { notes: notes.value })) toast('Notes saved'); } }, 'Save notes')))),
+    activityLog(w)].filter(Boolean));
+}
+
+// Who opened or changed this walk-in, oldest first. Times on another day than the check-in show the date too.
+function activityLog(w) {
+  const day = (iso) => new Date(iso).toDateString();
+  const when = (iso) => (day(iso) === day(w.created_at) ? fmtTime(iso) : fmtDateTime(iso));
+  const whoDid = (e) => (e.via === 'ipad' ? 'Walk-in (iPad)' : e.via === 'system' ? 'Automatic' : e.actor_name || e.actor || 'Unknown');
+  const rows = (w.activity || []).map((e) => el('li', { class: e.action === 'viewed' ? 'view' : null },
+    el('time', { datetime: e.at }, when(e.at)),
+    el('span', { class: 'who' }, whoDid(e)),
+    el('span', {}, e.text, e.via === 'slack' ? el('span', { class: 'muted' }, ' (from Slack)') : null)));
+  return el('section', { class: 'card log', 'aria-labelledby': 'log-h' },
+    el('h2', { id: 'log-h' }, 'Activity'),
+    rows.length ? el('ol', {}, rows) : el('p', { class: 'muted' }, 'Nothing logged yet.'));
 }
 
 function consentCell(w, open) {

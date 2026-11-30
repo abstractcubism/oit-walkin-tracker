@@ -192,6 +192,72 @@ test('retention erases personal details on old closed walk-ins only', async () =
   assert.equal(rows[0].ticket, 'INC0000001');
 });
 
+test('activity log: who opened and changed a walk-in', async () => {
+  const { db } = require('../src/db');
+  const admin = client();
+  await admin('POST', '/api/auth/dev', { email: 'boss@oit.rutgers.edu' });
+  await admin('POST', '/api/admin/users', { email: 'carol3@scarletmail.rutgers.edu', name: 'Carol' });
+  const carol = client();
+  await carol('POST', '/api/auth/dev', { email: 'carol3@scarletmail.rutgers.edu' });
+  const ipad = client();
+  await ipad('POST', '/api/auth/dev', { email: 'boss@oit.rutgers.edu' });
+  await ipad('POST', '/api/kiosk/setup', { location_id: 1 });
+  const id = (await ipad('POST', '/api/kiosk/walkins', { netid: 'log123', issue_type: 'Canvas' })).body.id;
+
+  // Opening it is logged once; opening it again soon after isn't.
+  let w = (await carol('GET', `/api/walkins/${id}`)).body;
+  w = (await carol('GET', `/api/walkins/${id}`)).body;
+  assert.deepEqual(w.activity.map((e) => e.action), ['checked_in', 'viewed']);
+  assert.equal(w.activity[1].actor_name, 'Carol');
+
+  await carol('POST', `/api/walkins/${id}/claim`, {});
+  await carol('POST', `/api/walkins/${id}/update`, { ticket: 'INC0011111' });
+  await carol('POST', `/api/walkins/${id}/update`, { ticket: 'INC0011111' }); // same ticket: nothing new
+  await carol('POST', `/api/walkins/${id}/update`, { ticket: 'INC0022222', notes: 'Brought a charger' });
+  await carol('POST', `/api/walkins/${id}/update`, { ticket: '' });
+  await carol('POST', `/api/walkins/${id}/consent`, {});
+  await carol('POST', `/api/walkins/${id}/unclaim`, {});
+  await carol('POST', `/api/walkins/${id}/left`, { reason: 'self_solved' });
+  await carol('POST', `/api/walkins/${id}/reopen`, {});
+  assert.equal((await carol('POST', `/api/walkins/${id}/reopen`, {})).status, 409, 'refused actions are not logged');
+  await admin('POST', `/api/walkins/${id}/update`, { ticket: 'INC0033333' });
+  w = (await admin('POST', `/api/walkins/${id}/resolve`, {})).body;
+  assert.deepEqual(w.activity.map((e) => e.text), [
+    'Checked in on the iPad',
+    'Opened this walk-in',
+    'Claimed it',
+    'Added ticket INC0011111',
+    'Changed ticket from INC0011111 to INC0022222',
+    'Edited the notes',
+    'Removed ticket INC0022222',
+    'Marked the permission form as signed',
+    'Released the claim',
+    'Marked it fixed by themselves',
+    'Reopened it',
+    'Added ticket INC0033333',
+    'Resolved it',
+  ]);
+  assert.equal(w.activity.at(-1).actor, 'boss@oit.rutgers.edu');
+  assert.ok(w.activity.every((e) => !JSON.stringify(e).includes('charger')), 'note text stays out of the log');
+
+  // The iPad's own steps are logged too, without a consultant.
+  const id2 = (await ipad('POST', '/api/kiosk/walkins', { netid: 'log456', issue_type: 'Canvas' })).body.id;
+  await ipad('POST', `/api/kiosk/walkins/${id2}/self-solved`, {});
+  const log2 = (await admin('GET', `/api/walkins/${id2}`)).body.activity;
+  assert.deepEqual(log2.map((e) => [e.via, e.actor, e.text]), [
+    ['ipad', null, 'Checked in on the iPad'],
+    ['ipad', null, 'Said they were all set on the iPad'],
+    ['dashboard', 'boss@oit.rutgers.edu', 'Opened this walk-in'],
+  ]);
+
+  // Retention erasure is logged, and the log itself is kept.
+  db.prepare("UPDATE walkins SET created_at = '2020-01-01T00:00:00.000Z' WHERE id = ?").run(id2);
+  require('../src/retention').purge();
+  const log3 = (await admin('GET', `/api/walkins/${id2}`)).body.activity;
+  assert.equal(log3.length, 4);
+  assert.deepEqual([log3[3].via, log3[3].text], ['system', 'Personal details erased by the retention rule']);
+});
+
 test('TV queue screen shows the location queue, and cannot submit', async () => {
   const staff = client();
   await staff('POST', '/api/auth/dev', { email: 'boss@oit.rutgers.edu' });
@@ -376,6 +442,10 @@ test('permission form: signed in DocuSign on a phone', async () => {
   assert.equal((await staff('POST', `/api/walkins/${a}/consent`, {})).body.consent, 'confirmed');
   w = (await staff('GET', `/api/walkins/${a}`)).body;
   assert.equal(w.consent_by, 'boss@oit.rutgers.edu');
+  assert.deepEqual(w.activity.filter((e) => e.action === 'consent').map((e) => [e.via, e.text]), [
+    ['ipad', 'Chose to sign the permission form in DocuSign on their phone'],
+    ['dashboard', 'Marked the permission form as signed'],
+  ]);
   assert.equal((await staff('POST', `/api/walkins/${a}/consent`, {})).status, 409, 'already signed');
 
   // Admin: a link is required while it's on, text limits, and turning it off.
