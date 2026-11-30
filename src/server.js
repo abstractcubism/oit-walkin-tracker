@@ -36,7 +36,12 @@ const bad = (res, msg, code = 400) => res.status(code).json({ error: msg });
 const { clean } = walkins;
 
 // ---------- Pages ----------
-app.get('/', (req, res) => res.redirect(req.user ? '/setup' : req.device ? '/kiosk' : req.display ? '/tv' : '/setup'));
+// Local testing (DEV_LOGIN): a leftover kiosk cookie would otherwise send the root URL to the
+// check-in screen before anyone can sign in. Open /kiosk directly to test the iPad screen.
+app.get('/', (req, res) => {
+  if (config.devLogin && !req.user && req.device) return res.redirect('/login');
+  res.redirect(req.user ? '/setup' : req.device ? '/kiosk' : req.display ? '/tv' : '/setup');
+});
 app.get('/login', page('login.html'));
 app.get('/setup', auth.requireUser, page('setup.html'));
 app.get('/kiosk', auth.requireDevice, page('kiosk.html'));
