@@ -4,7 +4,7 @@ Check-in and queue for walk-ins at Rutgers OIT help desk and lab locations.
 
 1. **At opening**, a consultant signs in on the location's iPad, picks the location, and the iPad becomes a check-in form. The consultant is signed out on the iPad right away. The iPad keeps a token that can only submit walk-ins.
 2. **A walk-in** enters their NetID (or name and email if they don't have one), taps a common issue such as Duo / 2FA, and optionally describes it.
-   As the last step, they sign OIT's **software remediation permission form**: either right on the iPad (the form's full text, a finger signature, printed name and date) or by scanning a QR code for the DocuSign version on their phone.
+   As the last step, the iPad shows OIT's **software remediation permission form** and a QR code; they sign it in DocuSign on their phone, and a consultant marks it signed once they've checked it.
 3. **Consultants** see the live queue on their computers, **claim** a walk-in (two people can't both claim the same one), add the **ServiceNow ticket number**, and mark it resolved or left.
 4. **Slack** (optional, last): each walk-in is posted to a channel with the NetID, the issue and a direct link to that walk-in. With the Slack bot turned on, the post also has a **Claim** button that opens a small box for the ticket number, and the post updates to show who claimed it and the ticket.
 

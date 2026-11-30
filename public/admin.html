@@ -44,11 +44,11 @@
   </div>
   <div class="card">
     <h2 class="h3">Permission form (last check-in step)</h2>
-    <p class="small muted">After checking in, people sign OIT's software remediation form on the iPad with their finger, or scan a QR code to sign the DocuSign version on their phone. Leave the link blank to remove the QR code and use the iPad form only.</p>
+    <p class="small muted">After checking in, people see the form's text on the iPad and scan a QR code to sign it in DocuSign on their phone.</p>
     <form id="consentForm">
       <label class="row" style="gap:8px;font-weight:600"><input type="checkbox" id="cOn"> Ask for the permission form at check-in</label>
       <label for="cUrl" style="margin-top:12px">DocuSign form link for the QR code</label>
-      <input id="cUrl" placeholder="Blank = no QR code, iPad form only" style="width:100%">
+      <input id="cUrl" style="width:100%">
       <label for="cText" style="margin-top:12px">Form text <span class="small muted" id="cCount"></span></label>
       <textarea id="cText" rows="12" style="width:100%"></textarea>
       <p class="small muted">Put a blank line between paragraphs. Keep it the same as the official form.</p>

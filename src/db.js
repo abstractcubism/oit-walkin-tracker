@@ -162,10 +162,10 @@ if (!db.prepare("SELECT 1 FROM meta WHERE key = 'help_links_v2'").get()) {
   db.prepare("INSERT INTO meta (key, value) VALUES ('help_links_v2', '1')").run();
 }
 
-// Software remediation consent, the last step of check-in. Walk-ins either sign it on the
-// iPad (consent = 'signed', with their printed name, finger signature and the exact text they agreed to), or
-// they'll use the official DocuSign form on their phone ('phone'). A consultant
-// can mark it signed after checking ('confirmed'). NULL = never answered.
+// Software remediation consent, the last step of check-in. Walk-ins scan a QR code and sign the
+// official DocuSign form on their phone ('phone'); a consultant marks it signed after checking
+// ('confirmed'). NULL = never answered. 'signed' and consent_name/_text/_sig are from the
+// earlier on-iPad signature and are no longer written; retention still erases them.
 for (const col of ['consent TEXT', 'consent_name TEXT', 'consent_text TEXT', 'consent_sig TEXT', 'consent_at TEXT', 'consent_by TEXT']) {
   try { db.exec(`ALTER TABLE walkins ADD COLUMN ${col}`); } catch { /* already there */ }
 }
