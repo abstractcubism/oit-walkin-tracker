@@ -44,11 +44,11 @@
   </div>
   <div class="card">
     <h2 class="h3">Permission form (last check-in step)</h2>
-    <p class="small muted">After checking in, people sign OIT's software remediation form on the iPad with their finger, or scan a QR code to sign the DocuSign version on their phone. Leave the link blank to remove the QR code and use the iPad form only.</p>
+    <p class="small muted">After checking in, people see the form's text on the iPad and scan a QR code to sign it in DocuSign on their phone.</p>
     <form id="consentForm">
       <label class="row" style="gap:8px;font-weight:600"><input type="checkbox" id="cOn"> Ask for the permission form at check-in</label>
       <label for="cUrl" style="margin-top:12px">DocuSign form link for the QR code</label>
-      <input id="cUrl" placeholder="Blank = no QR code, iPad form only" style="width:100%">
+      <input id="cUrl" style="width:100%">
       <label for="cText" style="margin-top:12px">Form text <span class="small muted" id="cCount"></span></label>
       <textarea id="cText" rows="12" style="width:100%"></textarea>
       <p class="small muted">Put a blank line between paragraphs. Keep it the same as the official form.</p>
@@ -119,16 +119,32 @@ async function load() {
       }, 'aria-label': 'Edit ' + l.name }, 'Edit'), ' ',
       el('button', { 'aria-label': (l.active ? 'Hide ' : 'Show ') + l.name, onclick: () => post('/api/admin/locations', { id: l.id, active: !l.active }) }, l.active ? 'Hide' : 'Show')))));
 
+  const optionHelp = (i) => { try { return JSON.parse(i.option_help || '{}') || {}; } catch { return {}; } };
   $('issues').replaceChildren(...d.issues.map((i) => el('tr', { class: i.active ? null : 'off' },
     el('td', { class: 'muted', style: 'width:50px' }, i.sort),
     el('td', {}, i.label, i.options ? el('div', { class: 'small muted' }, 'Choices: ' + i.options.split(',').join(', ')) : null,
-      i.help_url ? el('div', { class: 'small muted' }, 'Self-help: ', el('a', { href: i.help_url, target: '_blank', rel: 'noopener' }, i.help_title || i.help_url, el('span', { class: 'sr-only' }, ' (opens in a new tab)'))) : null),
+      i.help_url ? el('div', { class: 'small muted' }, 'Self-help: ', el('a', { href: i.help_url, target: '_blank', rel: 'noopener' }, i.help_title || i.help_url, el('span', { class: 'sr-only' }, ' (opens in a new tab)'))) : null,
+      ...Object.entries(optionHelp(i)).map(([o, h]) => el('div', { class: 'small muted' }, `Self-help (${o}): `, el('a', { href: h.url, target: '_blank', rel: 'noopener' }, h.title || h.url, el('span', { class: 'sr-only' }, ' (opens in a new tab)'))))),
     el('td', { style: 'text-align:right;white-space:nowrap' },
       el('button', { onclick: () => {
         const label = prompt('Button text', i.label); if (label == null) return;
         const sort = prompt('Order (lower shows first)', i.sort); if (sort == null) return;
         const options = prompt('Optional sub-choices, comma-separated (e.g. eduroam, RUatHome). Leave blank for none.', (i.options || '').split(',').join(', '));
         if (options == null) return;
+        const choices = options.split(',').map((o) => o.trim()).filter(Boolean);
+        if (choices.length) {
+          // Buttons with sub-choices get one self-help link per choice (e.g. eduroam and RUatHome).
+          const old = optionHelp(i); const option_help = {};
+          for (const o of choices) {
+            const url = prompt(`Optional self-help link for ${label} · ${o}, shown as a QR code after check-in (https://...). Leave blank for none.`, (old[o] || {}).url || '');
+            if (url == null) return;
+            const title = url.trim() ? prompt(`Short line under the ${o} QR code`, (old[o] || {}).title || '') : '';
+            if (title == null) return;
+            option_help[o] = { url, title };
+          }
+          post('/api/admin/issues', { id: i.id, label, sort, options, help_url: '', help_title: '', option_help, active: !!i.active });
+          return;
+        }
         const help_url = prompt('Optional self-help link shown as a QR code after check-in (https://...). Leave blank for none.', i.help_url || '');
         if (help_url == null) return;
         const help_title = help_url.trim() ? prompt('Short line under the QR code (e.g. Reset a forgotten NetID password)', i.help_title || '') : '';

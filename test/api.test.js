@@ -329,8 +329,18 @@ test('self-help QR on the check-in screen', async () => {
   const issues = (await staff('GET', '/api/admin')).body.issues;
   const pw = issues.find((i) => i.label === 'NetID password');
   const canvas = issues.find((i) => i.label === 'Canvas');
-  assert.match(pw.help_url, /^https:\/\/netid\.rutgers\.edu\//, 'starter link for NetID password');
+  const kb = /^https:\/\/ithelp\.rutgers\.edu\/sp\?id=kb_article_view&sys_kb_id=[0-9a-f]{32}$/;
+  assert.match(pw.help_url, kb, 'KB article for NetID password');
+  assert.match(issues.find((i) => i.label === 'Duo / 2FA').help_url, kb);
+  assert.match(issues.find((i) => i.label === 'Printing').help_url, kb);
   assert.ok(!canvas.help_url, 'no link where self-help does not fit');
+  assert.ok(!issues.find((i) => i.label === 'Laptop / hardware').help_url);
+  const wifi = issues.find((i) => i.label === 'Wi-Fi');
+  assert.ok(!wifi.help_url, 'Wi-Fi links are per network');
+  assert.deepEqual(Object.keys(JSON.parse(wifi.option_help)), ['eduroam', 'RUatHome']);
+  const sw = issues.find((i) => i.label === 'Software install');
+  assert.equal(sw.options, 'Microsoft,Adobe,Zoom,Other');
+  assert.ok(!sw.help_url);
 
   // Admin sets, rejects and clears links.
   assert.equal((await staff('POST', '/api/admin/issues', { id: canvas.id, help_url: 'javascript:alert(1)' })).status, 400);
@@ -344,7 +354,23 @@ test('self-help QR on the check-in screen', async () => {
   const c = info.issues.find((i) => i.label === 'Canvas');
   assert.equal(c.help.title, 'Canvas for students');
   assert.match(c.help.qr, /^<svg/);
-  assert.equal(info.issues.find((i) => i.label === 'Printing').help, null);
+  const wi = info.issues.find((i) => i.label === 'Wi-Fi');
+  assert.equal(wi.help, null);
+  assert.equal(wi.optionHelp.eduroam.title, 'Connect to eduroam');
+  assert.match(wi.optionHelp.RUatHome.qr, /^<svg/);
+  assert.deepEqual(info.issues.find((i) => i.label === 'Software install').optionHelp, {});
+
+  // Software install · Other needs them to type which software; the named ones don't.
+  assert.equal((await ipad('POST', '/api/kiosk/walkins', { netid: 'sw1', issue_type: 'Software install · Other' })).status, 400);
+  assert.equal((await ipad('POST', '/api/kiosk/walkins', { netid: 'sw1', issue_type: 'Software install · Other', description: 'SPSS' })).status, 200);
+  assert.equal((await ipad('POST', '/api/kiosk/walkins', { netid: 'sw2', issue_type: 'Software install · Adobe' })).status, 200);
+
+  // Admin sets per-choice links; bad ones are refused.
+  assert.equal((await staff('POST', '/api/admin/issues', { id: wifi.id, option_help: { eduroam: { url: 'http://x' } } })).status, 400);
+  assert.equal((await staff('POST', '/api/admin/issues', { id: wifi.id, option_help: { eduroam: { url: 'https://example.edu/e', title: 'E' }, RUatHome: { url: '' } } })).status, 200);
+  const w2 = (await ipad('GET', '/api/kiosk/info')).body.issues.find((i) => i.label === 'Wi-Fi');
+  assert.deepEqual(Object.keys(w2.optionHelp), ['eduroam']);
+  assert.equal(w2.optionHelp.eduroam.url, 'https://example.edu/e');
   assert.equal((await staff('POST', '/api/admin/issues', { id: canvas.id, help_url: '' })).status, 200);
   assert.equal((await ipad('GET', '/api/kiosk/info')).body.issues.find((i) => i.label === 'Canvas').help, null, 'cleared');
 
@@ -377,7 +403,7 @@ test('self-help QR on the check-in screen', async () => {
   assert.match(csv, /self_solved/);
 });
 
-test('permission form: sign on the iPad or on a phone', async () => {
+test('permission form: signed in DocuSign on a phone', async () => {
   const staff = client();
   await staff('POST', '/api/auth/dev', { email: 'boss@oit.rutgers.edu' });
   const ipad = client();
@@ -393,63 +419,50 @@ test('permission form: sign on the iPad or on a phone', async () => {
   assert.match(info.consent.qr, /^<svg/);
   assert.equal((await staff('GET', '/api/me')).body.consentOn, true);
 
-  const sig = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
   const checkIn = async (netid) => (await ipad('POST', '/api/kiosk/walkins', { netid, issue_type: 'Laptop / hardware' })).body.id;
 
-  // Signed on the iPad: needs a name and a signature, and keeps the exact text.
+  // Signing happens in DocuSign: the iPad only records that they scanned the code.
   const a = await checkIn('frm111');
-  assert.equal((await ipad('POST', `/api/kiosk/walkins/${a}/consent`, { method: 'signed', name: 'Pat Doe' })).status, 400, 'signature required');
-  assert.equal((await ipad('POST', `/api/kiosk/walkins/${a}/consent`, { method: 'signed', name: ' ', signature: sig })).status, 400, 'name required');
-  assert.equal((await ipad('POST', `/api/kiosk/walkins/${a}/consent`, { method: 'signed', name: 'Pat Doe', signature: 'data:text/html,<b>' })).status, 400);
+  assert.equal((await ipad('POST', `/api/kiosk/walkins/${a}/consent`, { method: 'signed', name: 'Pat Doe', signature: 'data:image/png;base64,AAAA' })).status, 400, 'no signing on the iPad');
+  assert.equal((await ipad('POST', `/api/kiosk/walkins/${a}/consent`, { method: 'skipped' })).status, 400, 'no skipping');
   const other = client();
   await other('POST', '/api/auth/dev', { email: 'boss@oit.rutgers.edu' });
   await other('POST', '/api/kiosk/setup', { location_id: loc.id });
-  assert.equal((await other('POST', `/api/kiosk/walkins/${a}/consent`, { method: 'signed', name: 'Pat Doe', signature: sig })).status, 409, 'only the same iPad');
-  assert.equal((await ipad('POST', `/api/kiosk/walkins/${a}/consent`, { method: 'signed', name: 'Pat Doe', signature: sig })).status, 200);
-  assert.equal((await ipad('POST', `/api/kiosk/walkins/${a}/consent`, { method: 'phone' })).status, 409, 'a signed form cannot be changed from the iPad');
+  assert.equal((await other('POST', `/api/kiosk/walkins/${a}/consent`, { method: 'phone' })).status, 409, 'only the same iPad');
+  assert.equal((await ipad('POST', `/api/kiosk/walkins/${a}/consent`, { method: 'phone' })).status, 200);
+  assert.equal((await ipad('POST', `/api/kiosk/walkins/${a}/consent`, { method: 'phone' })).status, 409, 'answered once');
   let w = (await staff('GET', `/api/walkins/${a}`)).body;
-  assert.equal(w.consent, 'signed');
-  assert.equal(w.consent_name, 'Pat Doe');
-  assert.equal(w.consent_sig, sig);
-  assert.equal(w.consent_text, info.consent.text);
-  assert.equal((await staff('POST', `/api/walkins/${a}/consent`, {})).status, 409, 'already signed');
-  // The queue list leaves out the text and signature image.
-  const row = (await staff('GET', '/api/walkins?view=open')).body.find((x) => x.id === a);
-  assert.equal(row.consent, 'signed');
-  assert.ok(!('consent_sig' in row) && !('consent_text' in row));
-
-  // On a phone: the consultant checks and marks it signed.
-  const b = await checkIn('frm222');
-  assert.equal((await ipad('POST', `/api/kiosk/walkins/${b}/consent`, { method: 'phone' })).status, 200);
-  assert.equal((await staff('POST', `/api/walkins/${b}/consent`, {})).body.consent, 'confirmed');
-  w = (await staff('GET', `/api/walkins/${b}`)).body;
-  assert.equal(w.consent_by, 'boss@oit.rutgers.edu');
-
-  // No skipping.
-  const c = await checkIn('frm333');
-  assert.equal((await ipad('POST', `/api/kiosk/walkins/${c}/consent`, { method: 'skipped' })).status, 400);
-
-  // Admin: in-app only (no QR), text limits, and turning it off.
-  assert.equal((await staff('POST', '/api/admin/consent', { on: true, url: 'javascript:alert(1)', text: info.consent.text })).status, 400);
-  assert.equal((await staff('POST', '/api/admin/consent', { on: true, url: '', text: 'x'.repeat(3000) })).status, 400);
-  assert.equal((await staff('POST', '/api/admin/consent', { on: true, url: '', text: 'Para one is long enough.\n\n\nPara two.' })).status, 200);
-  const noQr = (await ipad('GET', '/api/kiosk/info')).body.consent;
-  assert.equal(noQr.qr, null);
-  assert.equal(noQr.text, 'Para one is long enough.\n\nPara two.');
-  const d = await checkIn('frm444');
-  assert.equal((await ipad('POST', `/api/kiosk/walkins/${d}/consent`, { method: 'phone' })).status, 400, 'no phone option without a link');
-  await staff('POST', '/api/admin/consent', { on: false, url: 'http://go.rutgers.edu/softwareFORM', text: info.consent.text });
-  assert.equal((await ipad('GET', '/api/kiosk/info')).body.consent, null);
-  assert.equal((await staff('GET', '/api/me')).body.consentOn, false);
-  await staff('POST', '/api/admin/consent', { on: true, url: 'http://go.rutgers.edu/softwareFORM', text: info.consent.text });
-
-  // CSV has the status; retention erases the name and signature with the other personal details.
-  assert.match((await staff('GET', '/api/reports/export.csv')).body, /consent,consent_name/);
-  const { db } = require('../src/db');
-  db.prepare("UPDATE walkins SET status='resolved', closed_at=?, created_at='2020-01-01T00:00:00.000Z' WHERE id=?").run(new Date().toISOString(), a);
-  require('../src/retention').purge();
-  w = (await staff('GET', `/api/walkins/${a}`)).body;
-  assert.equal(w.consent, 'signed');
+  assert.equal(w.consent, 'phone');
   assert.equal(w.consent_name, null);
   assert.equal(w.consent_sig, null);
+  const row = (await staff('GET', '/api/walkins?view=open')).body.find((x) => x.id === a);
+  assert.equal(row.consent, 'phone');
+
+  // The consultant checks DocuSign and marks it signed.
+  assert.equal((await staff('POST', `/api/walkins/${a}/consent`, {})).body.consent, 'confirmed');
+  w = (await staff('GET', `/api/walkins/${a}`)).body;
+  assert.equal(w.consent_by, 'boss@oit.rutgers.edu');
+  assert.deepEqual(w.activity.filter((e) => e.action === 'consent').map((e) => [e.via, e.text]), [
+    ['ipad', 'Chose to sign the permission form in DocuSign on their phone'],
+    ['dashboard', 'Marked the permission form as signed'],
+  ]);
+  assert.equal((await staff('POST', `/api/walkins/${a}/consent`, {})).status, 409, 'already signed');
+
+  // Admin: a link is required while it's on, text limits, and turning it off.
+  assert.equal((await staff('POST', '/api/admin/consent', { on: true, url: 'javascript:alert(1)', text: info.consent.text })).status, 400);
+  assert.equal((await staff('POST', '/api/admin/consent', { on: true, url: '', text: info.consent.text })).status, 400, 'link required');
+  assert.equal((await staff('POST', '/api/admin/consent', { on: true, url: 'http://go.rutgers.edu/softwareFORM', text: 'x'.repeat(3000) })).status, 400);
+  assert.equal((await staff('POST', '/api/admin/consent', { on: true, url: 'http://go.rutgers.edu/softwareFORM', text: 'Para one is long enough.\n\n\nPara two.' })).status, 200);
+  assert.equal((await ipad('GET', '/api/kiosk/info')).body.consent.text, 'Para one is long enough.\n\nPara two.');
+  assert.equal((await staff('POST', '/api/admin/consent', { on: false, url: '', text: info.consent.text })).status, 200);
+  assert.equal((await ipad('GET', '/api/kiosk/info')).body.consent, null);
+  assert.equal((await staff('GET', '/api/me')).body.consentOn, false);
+  const d = await checkIn('frm444');
+  assert.equal((await ipad('POST', `/api/kiosk/walkins/${d}/consent`, { method: 'phone' })).status, 409, 'off');
+  await staff('POST', '/api/admin/consent', { on: true, url: 'http://go.rutgers.edu/softwareFORM', text: info.consent.text });
+
+  // CSV has the status.
+  const csv = (await staff('GET', '/api/reports/export.csv')).body;
+  assert.match(csv, /consent,consent_at,consent_by/);
+  assert.doesNotMatch(csv, /consent_name/);
 });

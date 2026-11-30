@@ -38,7 +38,7 @@ function viewed(walkinId, actor) {
 // One plain sentence per event, shared by the walk-in page and the Sheet's Activity tab.
 const CONSENT = {
   signed: 'Signed the permission form on the iPad',
-  phone: 'Chose to sign the permission form on their phone',
+  phone: 'Chose to sign the permission form in DocuSign on their phone',
   confirmed: 'Marked the permission form as signed',
 };
 function describe(e) {

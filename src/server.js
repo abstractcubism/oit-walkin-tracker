@@ -2,7 +2,7 @@ const path = require('path');
 const express = require('express');
 const QRCode = require('qrcode');
 const config = require('./config');
-const { db, now, parseOptions, getSetting, setSetting } = require('./db');
+const { db, now, parseOptions, parseOptionHelp, isOtherOption, getSetting, setSetting } = require('./db');
 const auth = require('./auth');
 const slack = require('./slack');
 const walkins = require('./walkins');
@@ -159,9 +159,8 @@ async function qrSvg(url) {
   return qrCache.get(url);
 }
 
-// Software remediation consent: the last step of check-in. People sign on the iPad (inside
-// this app, so Guided Access keeps the iPad on one page) or scan a QR code for the official form.
-// Placeholder wording until OIT supplies the real text; admins replace it on the Admin page.
+// Software remediation consent: the last step of check-in. The iPad shows the form's text and a
+// QR code for the official DocuSign form, and people sign it in DocuSign on their phone.
 const CONSENT_DEFAULT_URL = 'http://go.rutgers.edu/softwareFORM';
 // Text of OIT's "Software Remediation and Troubleshooting Authorization Form" (the DocuSign
 // PowerForm at the link above). Paragraphs are separated by a blank line.
@@ -173,32 +172,39 @@ const CONSENT_DEFAULT_TEXT = [
   'I have read the above, understand its contents, and voluntarily agree to its terms.',
 ].join('\n\n');
 const CONSENT_MAX = 2400; // much longer text won't fit on the iPad without scrolling
-const SIG_MAX = 80 * 1024; // finger signature, a small PNG data URL
-const consentSettings = () => ({
-  on: getSetting('consent_on', '1') === '1',
-  url: getSetting('consent_url', CONSENT_DEFAULT_URL),
-  text: getSetting('consent_text', CONSENT_DEFAULT_TEXT),
-});
+// Signing only happens in DocuSign, so the step is off without a link.
+const consentSettings = () => {
+  const url = getSetting('consent_url', CONSENT_DEFAULT_URL);
+  return { on: getSetting('consent_on', '1') === '1' && !!url, url, text: getSetting('consent_text', CONSENT_DEFAULT_TEXT) };
+};
 
 app.get('/api/kiosk/info', auth.requireDevice, async (req, res, next) => {
   try {
     db.prepare('UPDATE devices SET last_seen = ? WHERE id = ?').run(now(), req.device.id);
-    const rows = db.prepare('SELECT label, options, help_url, help_title FROM issue_types WHERE active = 1 ORDER BY sort, label').all();
+    const rows = db.prepare('SELECT label, options, help_url, help_title, option_help FROM issue_types WHERE active = 1 ORDER BY sort, label').all();
     const c = consentSettings();
     res.json({
       location: req.device.location_name,
       minDescription: MIN_DESCRIPTION,
+      minOther: MIN_OTHER,
       consent: c.on ? { text: c.text, url: c.url || null, qr: c.url ? await qrSvg(c.url) : null } : null,
-      issues: await Promise.all(rows.map(async (r) => ({
-        label: r.label,
-        options: parseOptions(r.options),
-        help: r.help_url ? { url: r.help_url, title: r.help_title || '', qr: await qrSvg(r.help_url) } : null,
-      }))),
+      issues: await Promise.all(rows.map(async (r) => {
+        const options = parseOptions(r.options);
+        const optionHelp = {};
+        for (const [o, h] of Object.entries(parseOptionHelp(r.option_help, options))) optionHelp[o] = { ...h, qr: await qrSvg(h.url) };
+        return {
+          label: r.label,
+          options,
+          help: r.help_url ? { url: r.help_url, title: r.help_title || '', qr: await qrSvg(r.help_url) } : null,
+          optionHelp,
+        };
+      })),
     });
   } catch (e) { next(e); }
 });
 
 const MIN_DESCRIPTION = 10; // characters, when no issue button is picked
+const MIN_OTHER = 2; // characters, for a sub-choice "Other" (e.g. the name of the software)
 const NETID_RE = /^[a-z]{2,8}[0-9]{1,6}$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -224,6 +230,7 @@ app.post('/api/kiosk/walkins', auth.requireDevice, (req, res) => {
     const opts = parseOptions(known.options);
     if (opts.length && !opts.includes(option)) return bad(res, `Pick which ${label} it is: ${opts.join(' or ')}.`);
     if (!opts.length && option) return bad(res, 'Please pick one of the issue buttons.');
+    if (isOtherOption(option) && description.length < MIN_OTHER) return bad(res, `Type which ${label.replace(/ install$/i, '').toLowerCase()} you need help with.`);
   } else if (description.length < MIN_DESCRIPTION) {
     return bad(res, 'Tap the issue that fits best, or tell us a bit more about what you need.');
   }
@@ -251,28 +258,18 @@ app.post('/api/kiosk/walkins/:id/self-solved', auth.requireDevice, (req, res) =>
   res.json({ ok: true });
 });
 
-// Last check-in step: sign the consent on the iPad, or say they'll use the form on their phone. Same iPad, right after check-in, and once signed it can't be changed from the iPad.
+// Last check-in step: they scanned the QR code and will sign in DocuSign on their phone.
+// Same iPad, right after check-in. A consultant marks it signed once they've checked it.
 const CONSENT_WINDOW_MINUTES = 15;
 app.post('/api/kiosk/walkins/:id/consent', auth.requireDevice, (req, res) => {
-  const c = consentSettings();
-  if (!c.on) return bad(res, 'The permission form is turned off.', 409);
-  const method = ['signed', 'phone'].includes(req.body.method) ? req.body.method : null;
-  if (!method) return bad(res, 'Pick how you want to sign.');
-  if (method === 'phone' && !c.url) return bad(res, 'Signing on a phone is not set up here.');
-  const name = clean(req.body.name, 100);
-  const sig = typeof req.body.signature === 'string' ? req.body.signature : '';
-  if (method === 'signed') {
-    if (name.replace(/[^\p{L}]/gu, '').length < 2) return bad(res, 'Print your full name.');
-    if (!/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(sig) || sig.length > SIG_MAX) return bad(res, 'Sign in the box with your finger.');
-  }
+  if (!consentSettings().on) return bad(res, 'The permission form is turned off.', 409);
+  if (req.body.method !== 'phone') return bad(res, 'Sign the form in DocuSign on your phone.');
   const since = new Date(Date.now() - CONSENT_WINDOW_MINUTES * 60e3).toISOString();
-  const r = db.prepare(`UPDATE walkins SET consent=?, consent_name=?, consent_text=?, consent_sig=?, consent_at=?, consent_by=NULL
-                        WHERE id=? AND device_id=? AND status IN ('waiting','claimed') AND created_at >= ?
-                          AND (consent IS NULL OR consent = 'phone')`)
-    .run(method, method === 'signed' ? name : null, method === 'signed' ? c.text : null, method === 'signed' ? sig : null, now(),
-      Number(req.params.id), req.device.id, since);
+  const r = db.prepare(`UPDATE walkins SET consent='phone', consent_at=?, consent_by=NULL
+                        WHERE id=? AND device_id=? AND status IN ('waiting','claimed') AND created_at >= ? AND consent IS NULL`)
+    .run(now(), Number(req.params.id), req.device.id, since);
   if (r.changes === 0) return bad(res, 'This check-in can\'t be changed here any more. Let your consultant know.', 409);
-  activity.record(req.params.id, 'consent', { via: 'ipad', detail: method });
+  activity.record(req.params.id, 'consent', { via: 'ipad', detail: 'phone' });
   res.json({ ok: true });
 });
 
@@ -424,7 +421,7 @@ app.get('/api/reports/export.csv', auth.requireUser, (req, res) => {
     : db.prepare(`${WALKIN_SELECT} WHERE w.created_at >= ? AND w.created_at < ? ORDER BY w.created_at`).all(from, to);
   const cols = ['id', 'created_at', 'location', 'netid', 'name', 'email', 'issue_type', 'description', 'status',
     'claimed_by', 'claimed_at', 'ticket', 'closed_at', 'closed_by', 'close_reason', 'notes',
-    'consent', 'consent_name', 'consent_at', 'consent_by'];
+    'consent', 'consent_at', 'consent_by'];
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', `attachment; filename="walkins-${from.slice(0, 10)}-to-${to.slice(0, 10)}.csv"`);
   res.send([cols.join(','), ...rows.map((r) => cols.map((c) => csvCell(r[c])).join(','))].join('\r\n'));
@@ -448,6 +445,7 @@ app.get('/api/admin', auth.requireAdmin, (req, res) => {
 
 app.post('/api/admin/consent', auth.requireAdmin, (req, res) => {
   const url = String(req.body.url || '').trim();
+  if (req.body.on !== false && !url) return bad(res, 'Add the DocuSign form link. People sign the form there.');
   if (url && !/^https?:\/\/[^\s]+$/i.test(url)) return bad(res, 'The form link must start with https:// or http://');
   if (url.length > 300) return bad(res, 'That link is too long for a QR code people can scan easily.');
   // Keep paragraph breaks; tidy everything else.
@@ -524,6 +522,18 @@ app.post('/api/admin/issues', auth.requireAdmin, (req, res) => {
     if (u.length > 300) return bad(res, 'That link is too long for a QR code people can scan easily.');
     extra.help_url = u;
     extra.help_title = clean(req.body.help_title, 80);
+  }
+  // Self-help links per sub-choice: { "eduroam": { url, title } }. Blank links are dropped.
+  if (req.body.option_help && typeof req.body.option_help === 'object') {
+    const out = {};
+    for (const [k, v] of Object.entries(req.body.option_help)) {
+      const u = String((v && v.url) || '').trim();
+      if (!u) continue;
+      if (!/^https:\/\/[^\s]+$/i.test(u)) return bad(res, `The self-help link for ${clean(k, 40)} must start with https://`);
+      if (u.length > 300) return bad(res, 'That link is too long for a QR code people can scan easily.');
+      out[clean(k, 40)] = { url: u, title: clean(v.title, 80) };
+    }
+    extra.option_help = JSON.stringify(out);
   }
   saveRow(res, { table: 'issue_types', col: 'label', max: 60, body: req.body, extra });
 });

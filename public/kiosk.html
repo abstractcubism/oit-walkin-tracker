@@ -91,7 +91,7 @@
   .msg { min-height: 1.4em; margin-top: 10px; font-size: 1rem; color: var(--scarlet); font-weight: 500; }
 
   /* Issues: a printed menu rather than a wall of cards */
-  .issues { margin-top: 10px; display: grid; grid-template-columns: 1fr 1fr; grid-auto-rows: 1fr; flex: 1; min-height: 0; border-top: 1px solid var(--rule); }
+  .issues { margin-top: 10px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-auto-rows: 1fr; flex: 1; min-height: 0; border-top: 1px solid var(--rule); }
   /* Each issue is a real button (keyboard, VoiceOver and Switch Control can reach it). Issues with
      sub-choices (Wi-Fi) show a row of choice buttons under it once picked. */
   .issue { display: flex; flex-direction: column; justify-content: center; text-align: left; font-size: clamp(1.05rem, 2.5vh, 1.3rem); font-weight: 500;
@@ -103,10 +103,10 @@
   .issue .icon { width: 26px; height: 26px; color: var(--soft); }
   .issue .main { display: flex; align-items: center; gap: 14px; width: 100%; }
   .issue .tick { margin-left: auto; opacity: 0; color: #fff; }
-  .issue .opts { display: none; gap: 8px; padding: 0 14px 10px; }
+  .issue .opts { display: none; flex-wrap: wrap; gap: 8px; padding: 0 14px 10px; }
   .issue.open .opts { display: flex; }
   .issue.open .tick { display: none; }
-  .opt { flex: 1; min-height: 44px; padding: 8px; border: 2px solid #fff; border-radius: 2px; color: #fff; font-size: 1rem; font-weight: 600; font-style: normal; }
+  .opt { flex: 1 0 auto; min-height: 44px; padding: 8px 10px; white-space: nowrap; border: 2px solid #fff; border-radius: 2px; color: #fff; font-size: 1rem; font-weight: 600; font-style: normal; }
   .opt[aria-pressed="true"] { background: #fff; color: var(--ink); }
   .opt[aria-pressed="true"]::before { content: ""; display: inline-block; width: .55em; height: .55em; border-radius: 50%; background: var(--scarlet); margin-right: .45em; vertical-align: .05em; }
   .issue:active { background: var(--shade); }
@@ -170,8 +170,8 @@
   }
 
 
-  /* Permission form: the last check-in step. The form's full text on the left, sign with a
-     finger or use the phone on the right. It stays inside this page, so Guided Access holds. */
+  /* Permission form: the last check-in step. The form's full text on the left and a large QR code
+     for the DocuSign form on the right; people sign in DocuSign on their own phone. */
   .consent { position: fixed; inset: 0; z-index: 9; background: var(--paper); display: grid; grid-template-rows: auto minmax(0, 1fr);
     padding: max(20px, env(safe-area-inset-top)) clamp(24px, 4vw, 52px) max(20px, env(safe-area-inset-bottom)); }
   .consent .top { display: flex; align-items: baseline; justify-content: space-between; gap: 24px; padding-bottom: 12px; border-bottom: 2px solid var(--ink); }
@@ -180,39 +180,22 @@
   .consent .no { font-family: var(--mono); color: var(--soft); font-size: 1rem; white-space: nowrap; }
   .consent .body { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); min-height: 0; }
   .consent .terms { padding: 16px clamp(20px, 3vw, 40px) 0 0; border-right: 1px solid var(--rule); min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
-  .consent .terms h2 { font-size: .82rem; font-weight: 600; letter-spacing: .09em; text-transform: uppercase; color: var(--soft); margin-bottom: 8px; }
   .consent .text { font-size: 16px; line-height: 1.45; color: var(--ink); }
   .consent .text p + p { margin-top: .55em; }
   .consent .text p:last-child { font-weight: 600; }
-  .consent .sign { padding: 16px 0 0 clamp(20px, 3vw, 40px); display: flex; flex-direction: column; min-height: 0; }
-  .pad { position: relative; margin-top: 6px; height: clamp(110px, 20vh, 170px); background: #fff; border: 1px solid var(--rule); border-radius: 4px; }
-  .pad canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; display: block; }
-  .pad .base { position: absolute; left: 18px; right: 18px; bottom: 30px; border-bottom: 1.5px solid var(--ink); pointer-events: none; }
-  .pad .x { position: absolute; left: 18px; bottom: 34px; font-size: 1.2rem; color: var(--soft); pointer-events: none; }
-  .pad .hint { position: absolute; left: 0; right: 0; bottom: 6px; text-align: center; font-size: .9rem; color: var(--soft); pointer-events: none; }
-  .pad.inked .hint { visibility: hidden; }
-  .pad .clear { position: absolute; top: 4px; right: 4px; padding: 8px 12px; font-size: .95rem; color: var(--soft); text-decoration: underline; text-underline-offset: 3px; }
-  .consent .row2 { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 24px; align-items: start; }
-  .consent .sig-label { margin-top: 16px; }
-  .consent .row2 .line { margin: 4px 0 0; font-size: 1.25rem; }
-  .consent .date { font-family: var(--mono); font-size: 1.05rem; margin-top: 4px; padding: 9px 0 8px; border-bottom: 2px solid var(--rule); }
-  .consent .go { margin-top: 14px; }
-  .consent .msg { min-height: 1.3em; margin-top: 6px; }
-  .phone { margin-top: auto; padding-top: 12px; border-top: 1px dashed var(--rule); display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 18px; align-items: center; }
-  .phone .qr { width: 104px; height: 104px; grid-row: 1 / span 2; }
+  .phone { padding: 16px 0 0 clamp(20px, 3vw, 40px); display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; min-height: 0; }
+  .phone .qr { width: min(100%, 42vh, 340px); aspect-ratio: 1; }
   .phone .qr svg { width: 100%; height: 100%; display: block; }
-  .phone p { font-size: 1rem; color: var(--soft); line-height: 1.35; }
-  .phone p b { color: var(--ink); font-weight: 600; }
-  .phone button { justify-self: start; margin-top: 8px; padding: 12px 18px; border: 1.5px solid var(--ink); border-radius: 4px; font-size: 1.05rem; font-weight: 600; }
+  .phone p { font-size: 1.25rem; font-weight: 600; line-height: 1.3; margin-top: 18px; }
+  .phone button { margin-top: 18px; min-height: 44px; padding: 14px 26px; background: var(--ink); color: #fff; border-radius: 2px; font-size: 1.15rem; font-weight: 600; }
+  .phone .msg { min-height: 1.3em; margin-top: 8px; }
   .stub .note { font-size: 1rem; margin-top: 12px; color: var(--soft); }
   @media (orientation: portrait) {
     .consent .body { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) auto; }
     .consent .terms { border-right: 0; padding-right: 0; border-bottom: 1px solid var(--rule); padding-bottom: 12px; }
-    .consent .sign { padding-left: 0; display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); column-gap: 28px; align-items: start; }
-    .consent .sign .mine { grid-column: 1; }
-    .phone { grid-column: 2; grid-row: 1; margin-top: 6px; border-top: 0; padding-top: 0; border-left: 1px dashed var(--rule); padding-left: 24px;
-      grid-template-columns: 1fr; justify-items: start; }
-    .phone .qr { grid-row: auto; width: 120px; height: 120px; margin-bottom: 10px; }
+    .phone { padding: 18px 0 0; display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 32px; justify-items: start; text-align: left; }
+    .phone .qr { width: clamp(180px, 30vh, 320px); grid-row: 1 / span 3; }
+    .phone p { margin-top: 0; align-self: end; }
   }
 
   .off { position: fixed; inset: 0; display: grid; place-items: center; text-align: center; padding: 24px; background: var(--paper); }
@@ -319,27 +302,11 @@
     <section class="terms" aria-label="Software Remediation and Troubleshooting Authorization">
       <div class="text" id="consentText"></div>
     </section>
-    <section class="sign" aria-label="Sign">
-      <div class="mine">
-        <div class="row2">
-          <div><div class="label">Date</div><div class="date" id="sigDate"></div></div>
-          <div><label class="label" for="sigName">Print name</label><input class="line" id="sigName" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="done"></div>
-        </div>
-        <div class="label sig-label"><span id="sigLabel">Signature</span></div>
-        <div class="pad" id="pad">
-          <canvas id="sig" role="img" aria-labelledby="sigLabel"></canvas>
-          <span class="x" aria-hidden="true">&times;</span><span class="base"></span>
-          <span class="hint">Sign here with your finger</span>
-          <button type="button" class="clear" id="sigClear">Clear</button>
-        </div>
-        <button type="button" class="go" id="sigGo">I agree, sign <span id="sigIcon"></span></button>
-        <p class="msg" id="sigMsg" role="alert"></p>
-      </div>
-      <div class="phone" id="phone">
-        <div class="qr" id="consentQr" role="img" aria-label="QR code for the DocuSign permission form"></div>
-        <p><b>Or scan to sign on your phone.</b></p>
-        <button type="button" id="usePhone">I'll use my phone</button>
-      </div>
+    <section class="phone" aria-label="Sign in DocuSign">
+      <div class="qr" id="consentQr" role="img" aria-label="QR code for the DocuSign permission form"></div>
+      <p>Scan to sign on your phone.</p>
+      <button type="button" id="usePhone">I scanned it</button>
+      <p class="msg" id="sigMsg" role="alert"></p>
     </section>
   </div>
 </div>
@@ -362,6 +329,8 @@ let selected = null;     // issue label, OTHER, or null
 let sub = null;          // chosen sub-choice, e.g. "eduroam"
 let subOptions = [];     // sub-choices of the selected issue
 let minDesc = 10;
+let minOther = 2; // a sub-choice "Other" just needs a name, e.g. which software
+const isOtherSub = () => !!sub && /^other$/i.test(sub);
 let idleTimer = null;
 let usingNetid = true;
 let hasSeating = false;
@@ -374,7 +343,6 @@ const CONSENT_IDLE_MS = 3 * 60 * 1000; // the form takes a while to read
 $('goIcon').replaceWith(icon('arrow-right'));
 $('brand').replaceWith(brandMark());
 $('guideIcon').replaceWith(icon('book-open'));
-$('sigIcon').replaceWith(icon('arrow-right'));
 
 // Staff exit: press and hold the logo for 3 seconds. It only opens the staff sign-in;
 // nothing changes on this iPad unless a consultant signs in.
@@ -393,22 +361,28 @@ setInterval(tick, 15000); tick();
 function check() {
   const who = usingNetid ? NETID_RE.test($('netid').value.trim())
     : !!$('name').value.trim() && EMAIL_RE.test($('email').value.trim());
-  const needDesc = selected === OTHER; // a topic button is required; "Something else" needs a description
+  // A topic button is required. "Something else" needs a description, and a sub-choice
+  // "Other" (e.g. Software install · Other) needs them to type which one.
+  const otherSub = isOtherSub();
+  const needDesc = selected === OTHER || otherSub;
   const len = $('desc').value.trim().length;
-  return { who, needDesc, desc: !needDesc || len >= minDesc, len, subOk: !subOptions.length || !!sub };
+  return { who, needDesc, otherSub, desc: !needDesc || len >= (otherSub ? minOther : minDesc), len, subOk: !subOptions.length || !!sub };
 }
+
+// "Software install" -> "software", for "Which software?"
+const otherNoun = () => (selected || '').replace(/\s+install$/i, '').toLowerCase();
 
 function update() {
   const s = check();
   $('more').classList.toggle('big', s.needDesc);
-  $('descLabel').textContent = s.needDesc ? 'Short description' : 'Anything we should know';
+  $('descLabel').textContent = s.otherSub ? `Which ${otherNoun()}?` : s.needDesc ? 'Short description' : 'Anything we should know';
   let tag = 'Optional'; let cls = '';
   // No running count and no "Got it": the field just says it's required. A too-short description
   // is only flagged when they press Check in.
   if (s.needDesc) { tag = 'Required'; cls = 'req'; }
   $('descReq').textContent = tag;
   $('descReq').className = cls;
-  $('desc').placeholder = s.needDesc ? 'What do you need help with?' : '';
+  $('desc').placeholder = s.otherSub ? '' : s.needDesc ? 'What do you need help with?' : '';
   $('more').classList.toggle('needed', s.needDesc && tried && !s.desc);
   // Tell screen readers which fields are wrong once they've tried to check in (WCAG 3.3.1).
   const bad = (id, v) => { if (tried && v) $(id).setAttribute('aria-invalid', 'true'); else $(id).removeAttribute('aria-invalid'); };
@@ -473,6 +447,7 @@ function issueButton(label, value, iconName, extra, options) {
         e.currentTarget.setAttribute('aria-pressed', 'true');
         sub = o;
         update();
+        if (isOtherSub()) setTimeout(() => $('desc').focus(), 260);
       },
     }, o))));
   }
@@ -546,7 +521,13 @@ async function load() {
     consent = info.consent || null;
     // Only the help desk has a waiting area, so only it tells people to sit down.
     hasSeating = /help\s*desk/i.test(info.location || '');
-    helpFor = Object.fromEntries(info.issues.filter((i) => i.help).map((i) => [i.label, i.help]));
+    minOther = info.minOther || 2;
+    // Keyed by "Label" and "Label · Choice"; a choice's own link wins (e.g. eduroam vs RUatHome).
+    helpFor = {};
+    info.issues.forEach((i) => {
+      if (i.help) helpFor[i.label] = i.help;
+      Object.entries(i.optionHelp || {}).forEach(([o, h]) => { helpFor[`${i.label} · ${o}`] = h; });
+    });
     $('issues').replaceChildren(...info.issues.map((i) => issueButton(i.label, i.label, iconFor(i.label), '', i.options)),
       issueButton('Something else', OTHER, 'pencil-line', 'other'));
     clearIssues();
@@ -561,7 +542,7 @@ $('f').onsubmit = async (e) => {
   if (!s.who) return nudge(usingNetid ? 'netidBox' : 'nameBox', usingNetid ? 'Enter your NetID, like abc123.' : 'Enter your name and a valid email.');
   if (!selected) return nudge('issues', 'Pick what you need help with. If nothing fits, choose Something else.');
   if (!s.subOk) return nudge('issues', `Which ${selected}? Tap ${subOptions.join(' or ')}.`);
-  if (!s.desc) return nudge('more', 'Add a short description of the problem.');
+  if (!s.desc) return nudge('more', s.otherSub ? `Type which ${otherNoun()} you need help with.` : 'Add a short description of the problem.');
 
   const body = {
     netid: usingNetid ? $('netid').value.trim() : '',
@@ -578,7 +559,7 @@ $('f').onsubmit = async (e) => {
     $('stubTime').textContent = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
     $('stubWho').textContent = body.netid ? body.netid.toLowerCase() : body.name.split(' ')[0];
     $('stubText').textContent = hasSeating ? 'grab a seat. A consultant will come find you.' : 'a consultant will be with you shortly.';
-    const help = selected !== OTHER ? helpFor[selected] : null;
+    const help = selected === OTHER ? null : (sub && helpFor[`${selected} · ${sub}`]) || helpFor[selected] || null;
     if (consent) showConsent(r.id, help); else showDone(r.id, help);
   } catch (x) {
     if (x.status === 401) showOff();
@@ -592,7 +573,7 @@ $('f').onsubmit = async (e) => {
 // "I'm all set" button that takes the person out of line (asked twice, so a stray tap can't).
 function showDone(id, help, signed) {
   $('stubHead').textContent = "You're checked in.";
-  // Only the phone path needs a note (they still have to finish DocuSign). A signed form gets no message.
+  // After the permission step, remind them to finish the DocuSign form on their phone.
   $('stubNote').classList.toggle('hidden', signed !== 'phone');
   $('stubNote').textContent = signed === 'phone' ? 'Finish the DocuSign form on your phone before a consultant works on your device.' : '';
   $('stub').classList.toggle('wide', !!help);
@@ -658,42 +639,6 @@ function confirmSolved(id) {
 }
 
 // ---------- Permission form (last step) ----------
-const pad = (() => {
-  const c = $('sig'); const ctx = c.getContext('2d');
-  let drawing = false; let last = null; let inked = false;
-  function size() {
-    const r = c.getBoundingClientRect(); const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    c.width = Math.round(r.width * dpr); c.height = Math.round(r.height * dpr);
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.lineWidth = 2.6; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#141414';
-    inked = false; $('pad').classList.remove('inked');
-  }
-  const pt = (e) => { const r = c.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
-  c.addEventListener('pointerdown', (e) => {
-    e.preventDefault(); c.setPointerCapture(e.pointerId); drawing = true; last = pt(e);
-    ctx.beginPath(); ctx.arc(last.x, last.y, 1.2, 0, Math.PI * 2); ctx.fillStyle = '#141414'; ctx.fill();
-    if (!inked) { inked = true; $('pad').classList.add('inked'); updateSign(); }
-  });
-  c.addEventListener('pointermove', (e) => {
-    if (!drawing) return; e.preventDefault();
-    const p = pt(e); ctx.beginPath(); ctx.moveTo(last.x, last.y); ctx.lineTo(p.x, p.y); ctx.stroke(); last = p;
-  });
-  ['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) => c.addEventListener(ev, () => { drawing = false; }));
-  // A small PNG of the signature: 1x scale, ink on transparent.
-  function png() {
-    const r = c.getBoundingClientRect(); const o = document.createElement('canvas');
-    o.width = Math.round(r.width); o.height = Math.round(r.height);
-    o.getContext('2d').drawImage(c, 0, 0, o.width, o.height);
-    return o.toDataURL('image/png');
-  }
-  return { size, png, has: () => inked };
-})();
-$('sigClear').onclick = () => { pad.size(); updateSign(); };
-
-const signReady = () => pad.has() && $('sigName').value.replace(/[^\p{L}]/gu, '').length >= 2;
-function updateSign() { $('sigGo').classList.toggle('ready', signReady()); $('sigMsg').textContent = ''; }
-$('sigName').addEventListener('input', updateSign);
-
 // Fit the form's full text in its column without scrolling: shrink the type a step at a time.
 function fitText() {
   const box = $('consentText'); const col = box.parentElement;
@@ -702,43 +647,29 @@ function fitText() {
     if (box.offsetTop + box.scrollHeight <= col.clientHeight + col.offsetTop - 4) break;
   }
 }
-window.addEventListener('resize', () => { if (!$('consentView').classList.contains('hidden')) { fitText(); pad.size(); updateSign(); } });
+window.addEventListener('resize', () => { if (!$('consentView').classList.contains('hidden')) fitText(); });
 
+// Signing happens in DocuSign on their phone; the iPad shows the text and the QR code.
 function showConsent(id, help) {
   $('consentNo').textContent = 'No. ' + String(id).padStart(3, '0');
   $('consentText').replaceChildren(...consent.text.split(/\n\s*\n/).map((t) => el('p', {}, t)));
-  $('sigDate').textContent = new Date().toLocaleDateString([], { month: 'numeric', day: 'numeric', year: 'numeric' });
-  $('sigName').value = usingNetid ? '' : $('name').value.trim();
-  $('phone').classList.toggle('hidden', !consent.qr);
-  if (consent.qr) $('consentQr').innerHTML = consent.qr; // SVG drawn by our own server from the admin-set link
+  $('consentQr').innerHTML = consent.qr; // SVG drawn by our own server from the admin-set link
+  $('sigMsg').textContent = '';
   $('formView').inert = true; // keep Tab and VoiceOver inside the permission form
   $('consentView').classList.remove('hidden');
-  fitText(); pad.size(); updateSign(); poke();
+  fitText(); poke();
 
-  const finish = async (method) => {
-    const body = { method };
-    if (method === 'signed') {
-      if (!pad.has()) return nudge2('pad', 'Sign in the box with your finger.');
-      if (!signReady()) return nudge2('sigName', 'Print your full name.');
-      body.name = $('sigName').value.trim(); body.signature = pad.png();
-    }
+  $('usePhone').onclick = async () => {
     try {
-      await api(`/api/kiosk/walkins/${id}/consent`, body);
+      await api(`/api/kiosk/walkins/${id}/consent`, { method: 'phone' });
     } catch (x) {
       if (x.status !== 409) { $('sigMsg').textContent = x.message; return; }
       // Already claimed or too late: they're still in line, so carry on to the stub.
     }
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
     $('consentView').classList.add('hidden');
-    showDone(id, help, method);
+    showDone(id, help, 'phone');
   };
-  $('sigGo').onclick = () => finish('signed');
-  $('usePhone').onclick = () => finish('phone');
-}
-
-function nudge2(id, text) {
-  const n = $(id); n.classList.remove('shake'); void n.offsetWidth; n.classList.add('shake');
-  $('sigMsg').textContent = text;
 }
 
 load();

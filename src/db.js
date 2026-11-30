@@ -137,11 +137,35 @@ if (!db.prepare("SELECT 1 FROM meta WHERE key = 'help_links_v1'").get()) {
   set.run('https://it.rutgers.edu/eduroam/', 'Set up eduroam Wi-Fi on your device', 'Wi-Fi');
   db.prepare("INSERT INTO meta (key, value) VALUES ('help_links_v1', '1')").run();
 }
+// Self-help link per sub-choice, e.g. a different QR code for eduroam and RUatHome.
+// JSON: { "eduroam": { "url": "https://...", "title": "..." } }. Used before the button's own link.
+try { db.exec('ALTER TABLE issue_types ADD COLUMN option_help TEXT'); } catch { /* already there */ }
+// Rutgers IT Help knowledge base articles Leah picked (Nov 30 2026). Only replaces links that are
+// still blank or still the v1 starters, so anything an admin set stays as it is.
+if (!db.prepare("SELECT 1 FROM meta WHERE key = 'help_links_v2'").get()) {
+  const kb = (id) => `https://ithelp.rutgers.edu/sp?id=kb_article_view&sys_kb_id=${id}`;
+  const set = db.prepare(`UPDATE issue_types SET help_url = ?, help_title = ?
+                          WHERE label = ? AND (help_url IS NULL OR help_url = '' OR help_url = ?)`);
+  set.run(kb('768b57413bbbc310d2a63b44c3e45aff'), 'Add, remove or rename your Duo devices', 'Duo / 2FA', '');
+  set.run(kb('8055e0853b168310c1df4d0864e45a84'), 'Reset a forgotten NetID password', 'NetID password',
+    'https://netid.rutgers.edu/displayForgottenPasswordForm.htm');
+  set.run(kb('497df66bfbba0390b99ef5bef4efdcda'), 'Print from a laptop or mobile device', 'Printing', '');
+  // Wi-Fi gets one article per network instead of one for the whole button.
+  db.prepare(`UPDATE issue_types SET help_url = NULL, help_title = NULL, option_help = ?
+              WHERE label = 'Wi-Fi' AND option_help IS NULL AND (help_url IS NULL OR help_url = 'https://it.rutgers.edu/eduroam/')`)
+    .run(JSON.stringify({
+      eduroam: { url: kb('f9348a043be8df50c1df4d0864e45ad8'), title: 'Connect to eduroam' },
+      RUatHome: { url: kb('ec759eeb93ec1f101eefb2d97bba1019'), title: 'Connect your devices to RUatHome' },
+    }));
+  // Software: quick choices for the common ones. "Other" asks them to type which software.
+  db.prepare("UPDATE issue_types SET options = 'Microsoft,Adobe,Zoom,Other' WHERE label = 'Software install' AND (options IS NULL OR options = '')").run();
+  db.prepare("INSERT INTO meta (key, value) VALUES ('help_links_v2', '1')").run();
+}
 
-// Software remediation consent, the last step of check-in. Walk-ins either sign it on the
-// iPad (consent = 'signed', with their printed name, finger signature and the exact text they agreed to), or
-// they'll use the official DocuSign form on their phone ('phone'). A consultant
-// can mark it signed after checking ('confirmed'). NULL = never answered.
+// Software remediation consent, the last step of check-in. Walk-ins scan a QR code and sign the
+// official DocuSign form on their phone ('phone'); a consultant marks it signed after checking
+// ('confirmed'). NULL = never answered. 'signed' and consent_name/_text/_sig are from the
+// earlier on-iPad signature and are no longer written; retention still erases them.
 for (const col of ['consent TEXT', 'consent_name TEXT', 'consent_text TEXT', 'consent_sig TEXT', 'consent_at TEXT', 'consent_by TEXT']) {
   try { db.exec(`ALTER TABLE walkins ADD COLUMN ${col}`); } catch { /* already there */ }
 }
@@ -156,6 +180,14 @@ const setSetting = (key, value) => db.prepare(`INSERT INTO meta (key, value) VAL
 
 // "Wi-Fi" + "eduroam,RUatHome" -> ['eduroam', 'RUatHome']
 const parseOptions = (s) => String(s || '').split(',').map((x) => x.trim()).filter(Boolean);
+// Per-sub-choice self-help links, kept only for choices the button still has.
+const parseOptionHelp = (s, options) => {
+  let o = {};
+  try { o = JSON.parse(s || '{}') || {}; } catch { /* bad JSON counts as none */ }
+  return Object.fromEntries((options || []).filter((k) => o[k] && o[k].url).map((k) => [k, { url: o[k].url, title: o[k].title || '' }]));
+};
+// A sub-choice named "Other" needs them to type what it is (e.g. which software).
+const isOtherOption = (o) => /^other$/i.test(String(o || '').trim());
 
 const now = () => new Date().toISOString();
 
@@ -177,4 +209,4 @@ function tx(fn) {
   }
 }
 
-module.exports = { db, now, tx, parseOptions, getSetting, setSetting };
+module.exports = { db, now, tx, parseOptions, parseOptionHelp, isOtherOption, getSetting, setSetting };
