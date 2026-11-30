@@ -133,6 +133,15 @@ test('Claim button flow', async () => {
   assert.match(JSON.stringify(done), /Resolved by \*Alice\*/);
   assert.deepEqual(buttons(done), []);
 
+  // The activity log shows the Slack claim and ticket as Alice's, marked as coming from Slack.
+  const log = (await admin('GET', `/api/walkins/${id}`)).body.activity.filter((e) => e.action !== 'viewed');
+  assert.deepEqual(log.map((e) => [e.actor, e.via, e.text]), [
+    [null, 'ipad', 'Checked in on the iPad'],
+    ['alice1@scarletmail.rutgers.edu', 'slack', 'Claimed it'],
+    ['alice1@scarletmail.rutgers.edu', 'slack', 'Added ticket INC0054321'],
+    ['alice1@scarletmail.rutgers.edu', 'dashboard', 'Resolved it'],
+  ]);
+
   // Admin can link a Slack ID by hand; it moves off anyone else who had it.
   assert.equal((await admin('POST', '/api/admin/users/slack', { email: 'bob2@oit.rutgers.edu', slack_user_id: 'nope' })).status, 400);
   assert.equal((await admin('POST', '/api/admin/users/slack', { email: 'bob2@oit.rutgers.edu', slack_user_id: 'UALICE01' })).status, 200);

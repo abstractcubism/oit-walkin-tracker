@@ -31,9 +31,10 @@ function create({ appsScriptUrl: url, appsScriptSecret: secret, tab }) {
   return {
     target: url,
     describe: () => 'Apps Script web app',
-    setup: (headers) => call('setup', { headers }),
-    upsert: (rows) => call('upsert', { rows }),
-    readAll: () => call('read'),
+    // `t` picks another tab (the Activity tab); the script already handles any tab name.
+    setup: (headers, t = tab) => call('setup', { headers, tab: t }),
+    upsert: (rows, t = tab) => call('upsert', { rows, tab: t }),
+    readAll: (t = tab) => call('read', { tab: t }),
   };
 }
 

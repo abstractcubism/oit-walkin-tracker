@@ -22,7 +22,8 @@ function create({ spreadsheetId, keyFile, tab, getToken, clientEmail, apiBase = 
     getToken = async () => (await jwt.getAccessToken()).token;
   }
 
-  const range = (a1 = '') => `'${tab.replace(/'/g, "''")}'${a1 ? `!${a1}` : ''}`;
+  // `t` picks another tab (the Activity tab); it defaults to the walk-ins tab.
+  const range = (a1 = '', t = tab) => `'${t.replace(/'/g, "''")}'${a1 ? `!${a1}` : ''}`;
   async function api(method, path, body) {
     let r;
     try {
@@ -43,12 +44,12 @@ function create({ spreadsheetId, keyFile, tab, getToken, clientEmail, apiBase = 
     return data;
   }
 
-  async function setup(headers) {
+  async function setup(headers, t = tab) {
     const meta = await api('GET', `?fields=${encodeURIComponent('sheets(properties(sheetId,title),protectedRanges(description))')}`);
-    let sheet = (meta.sheets || []).find((s) => s.properties.title === tab);
+    let sheet = (meta.sheets || []).find((s) => s.properties.title === t);
     const requests = [];
     if (!sheet) {
-      const r = await api('POST', ':batchUpdate', { requests: [{ addSheet: { properties: { title: tab } } }] });
+      const r = await api('POST', ':batchUpdate', { requests: [{ addSheet: { properties: { title: t } } }] });
       sheet = { properties: r.replies[0].addSheet.properties, protectedRanges: [] };
     }
     const sheetId = sheet.properties.sheetId;
@@ -58,30 +59,30 @@ function create({ spreadsheetId, keyFile, tab, getToken, clientEmail, apiBase = 
       requests.push({ addProtectedRange: { protectedRange: { range: { sheetId }, description: MARK, warningOnly: false, editors: { users: [email].filter(Boolean) } } } });
     }
     await api('POST', ':batchUpdate', { requests });
-    await api('PUT', `/values/${encodeURIComponent(range('A1'))}?valueInputOption=RAW`, { values: [headers] });
+    await api('PUT', `/values/${encodeURIComponent(range('A1', t))}?valueInputOption=RAW`, { values: [headers] });
   }
 
-  async function upsert(rows) {
+  async function upsert(rows, t = tab) {
     // Find each walk-in's row by the ID in column A (one read per batch).
-    const col = await api('GET', `/values/${encodeURIComponent(range('A:A'))}?majorDimension=COLUMNS`);
+    const col = await api('GET', `/values/${encodeURIComponent(range('A:A', t))}?majorDimension=COLUMNS`);
     const at = new Map();
     (col.values?.[0] || []).forEach((v, i) => { if (i > 0 && v !== '') at.set(String(v), i + 1); });
     const updates = [];
     const adds = [];
     for (const row of rows) {
       const n = at.get(String(row[0]));
-      if (n) updates.push({ range: range(`A${n}`), values: [row] });
+      if (n) updates.push({ range: range(`A${n}`, t), values: [row] });
       else adds.push(row);
     }
     if (updates.length) await api('POST', '/values:batchUpdate', { valueInputOption: 'RAW', data: updates });
     if (adds.length) {
-      await api('POST', `/values/${encodeURIComponent(range('A1'))}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`, { values: adds });
+      await api('POST', `/values/${encodeURIComponent(range('A1', t))}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`, { values: adds });
     }
     return { updated: updates.length, added: adds.length };
   }
 
-  async function readAll() {
-    const d = await api('GET', `/values/${encodeURIComponent(range())}`);
+  async function readAll(t = tab) {
+    const d = await api('GET', `/values/${encodeURIComponent(range('', t))}`);
     const [headers = [], ...rows] = d.values || [];
     return { headers, rows };
   }

@@ -94,6 +94,14 @@ settings:
   token_rotation_enabled: false
 ```
 
+## Activity log
+
+Each walk-in's page has an **Activity** list at the bottom: who opened it, claimed or released it, added or changed the ServiceNow ticket, edited the notes, marked the permission form signed, resolved, marked left or reopened it, with the time. It also shows what happened on the iPad (check-in, "I'm all set", the permission form) and when the retention rule erased personal details. Changes made from Slack are marked "from Slack".
+
+- Every change is logged in the same database step as the change itself, so the log can't miss one. Entries are only added, never edited or deleted, and there's no way to change them in the app.
+- Opening a walk-in counts as a view. Opening it again within 10 minutes, or right after changing it, isn't logged again, so refreshing doesn't fill the list.
+- The log never holds the walk-in's personal details (no NetID, name, description or note text), just who did what, so it is kept after retention erases those.
+
 ## Google Sheet copy (optional)
 
 Every walk-in can be copied to a tab in a Google Sheet, so other OIT tools (like the consultant incident tracker) can use the same data. It's off by default.
@@ -105,7 +113,8 @@ Every walk-in can be copied to a tab in a Google Sheet, so other OIT tools (like
 - The tab is protected: people can view and filter it, but only the app's account (and the Sheet owner) can edit, so a stray sort or delete can't break it.
 - Only walk-ins are copied. Sign-in sessions, iPad link tokens and the consultant list never leave the server.
 - When retention erases a walk-in's NetID, name, email, description and notes, those cells are blanked in the Sheet too. **Google keeps old values in the Sheet's version history**, so check this against OIT's retention rules. `SHEETS_INCLUDE_PERSONAL=false` keeps personal details out of the Sheet entirely.
-- When sync is first turned on, or pointed at a different Sheet or tab, all existing walk-ins are sent.
+- Each walk-in's activity log (see below) goes to a second tab, `Activity` (`SHEETS_ACTIVITY_TAB`), one row per entry. It holds no personal details, only consultants' emails, times and what they did.
+- When sync is first turned on, or pointed at a different Sheet or tab, all existing walk-ins and activity entries are sent.
 
 **Two ways to connect.** Pick whichever the other OIT app uses, then run `npm run sheets:check` to test it. The check creates the tab and header row, then reads the tab back.
 
