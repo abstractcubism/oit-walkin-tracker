@@ -158,9 +158,8 @@ async function qrSvg(url) {
   return qrCache.get(url);
 }
 
-// Software remediation consent: the last step of check-in. People sign on the iPad (inside
-// this app, so Guided Access keeps the iPad on one page) or scan a QR code for the official form.
-// Placeholder wording until OIT supplies the real text; admins replace it on the Admin page.
+// Software remediation consent: the last step of check-in. The iPad shows the form's text and a
+// QR code for the official DocuSign form, and people sign it in DocuSign on their phone.
 const CONSENT_DEFAULT_URL = 'http://go.rutgers.edu/softwareFORM';
 // Text of OIT's "Software Remediation and Troubleshooting Authorization Form" (the DocuSign
 // PowerForm at the link above). Paragraphs are separated by a blank line.
@@ -172,12 +171,11 @@ const CONSENT_DEFAULT_TEXT = [
   'I have read the above, understand its contents, and voluntarily agree to its terms.',
 ].join('\n\n');
 const CONSENT_MAX = 2400; // much longer text won't fit on the iPad without scrolling
-const SIG_MAX = 80 * 1024; // finger signature, a small PNG data URL
-const consentSettings = () => ({
-  on: getSetting('consent_on', '1') === '1',
-  url: getSetting('consent_url', CONSENT_DEFAULT_URL),
-  text: getSetting('consent_text', CONSENT_DEFAULT_TEXT),
-});
+// Signing only happens in DocuSign, so the step is off without a link.
+const consentSettings = () => {
+  const url = getSetting('consent_url', CONSENT_DEFAULT_URL);
+  return { on: getSetting('consent_on', '1') === '1' && !!url, url, text: getSetting('consent_text', CONSENT_DEFAULT_TEXT) };
+};
 
 app.get('/api/kiosk/info', auth.requireDevice, async (req, res, next) => {
   try {
@@ -248,26 +246,16 @@ app.post('/api/kiosk/walkins/:id/self-solved', auth.requireDevice, (req, res) =>
   res.json({ ok: true });
 });
 
-// Last check-in step: sign the consent on the iPad, or say they'll use the form on their phone. Same iPad, right after check-in, and once signed it can't be changed from the iPad.
+// Last check-in step: they scanned the QR code and will sign in DocuSign on their phone.
+// Same iPad, right after check-in. A consultant marks it signed once they've checked it.
 const CONSENT_WINDOW_MINUTES = 15;
 app.post('/api/kiosk/walkins/:id/consent', auth.requireDevice, (req, res) => {
-  const c = consentSettings();
-  if (!c.on) return bad(res, 'The permission form is turned off.', 409);
-  const method = ['signed', 'phone'].includes(req.body.method) ? req.body.method : null;
-  if (!method) return bad(res, 'Pick how you want to sign.');
-  if (method === 'phone' && !c.url) return bad(res, 'Signing on a phone is not set up here.');
-  const name = clean(req.body.name, 100);
-  const sig = typeof req.body.signature === 'string' ? req.body.signature : '';
-  if (method === 'signed') {
-    if (name.replace(/[^\p{L}]/gu, '').length < 2) return bad(res, 'Print your full name.');
-    if (!/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(sig) || sig.length > SIG_MAX) return bad(res, 'Sign in the box with your finger.');
-  }
+  if (!consentSettings().on) return bad(res, 'The permission form is turned off.', 409);
+  if (req.body.method !== 'phone') return bad(res, 'Sign the form in DocuSign on your phone.');
   const since = new Date(Date.now() - CONSENT_WINDOW_MINUTES * 60e3).toISOString();
-  const r = db.prepare(`UPDATE walkins SET consent=?, consent_name=?, consent_text=?, consent_sig=?, consent_at=?, consent_by=NULL
-                        WHERE id=? AND device_id=? AND status IN ('waiting','claimed') AND created_at >= ?
-                          AND (consent IS NULL OR consent = 'phone')`)
-    .run(method, method === 'signed' ? name : null, method === 'signed' ? c.text : null, method === 'signed' ? sig : null, now(),
-      Number(req.params.id), req.device.id, since);
+  const r = db.prepare(`UPDATE walkins SET consent='phone', consent_at=?, consent_by=NULL
+                        WHERE id=? AND device_id=? AND status IN ('waiting','claimed') AND created_at >= ? AND consent IS NULL`)
+    .run(now(), Number(req.params.id), req.device.id, since);
   if (r.changes === 0) return bad(res, 'This check-in can\'t be changed here any more. Let your consultant know.', 409);
   res.json({ ok: true });
 });
@@ -418,7 +406,7 @@ app.get('/api/reports/export.csv', auth.requireUser, (req, res) => {
     : db.prepare(`${WALKIN_SELECT} WHERE w.created_at >= ? AND w.created_at < ? ORDER BY w.created_at`).all(from, to);
   const cols = ['id', 'created_at', 'location', 'netid', 'name', 'email', 'issue_type', 'description', 'status',
     'claimed_by', 'claimed_at', 'ticket', 'closed_at', 'closed_by', 'close_reason', 'notes',
-    'consent', 'consent_name', 'consent_at', 'consent_by'];
+    'consent', 'consent_at', 'consent_by'];
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', `attachment; filename="walkins-${from.slice(0, 10)}-to-${to.slice(0, 10)}.csv"`);
   res.send([cols.join(','), ...rows.map((r) => cols.map((c) => csvCell(r[c])).join(','))].join('\r\n'));
@@ -442,6 +430,7 @@ app.get('/api/admin', auth.requireAdmin, (req, res) => {
 
 app.post('/api/admin/consent', auth.requireAdmin, (req, res) => {
   const url = String(req.body.url || '').trim();
+  if (req.body.on !== false && !url) return bad(res, 'Add the DocuSign form link. People sign the form there.');
   if (url && !/^https?:\/\/[^\s]+$/i.test(url)) return bad(res, 'The form link must start with https:// or http://');
   if (url.length > 300) return bad(res, 'That link is too long for a QR code people can scan easily.');
   // Keep paragraph breaks; tidy everything else.
