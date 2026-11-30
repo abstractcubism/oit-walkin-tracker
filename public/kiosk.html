@@ -91,7 +91,7 @@
   .msg { min-height: 1.4em; margin-top: 10px; font-size: 1rem; color: var(--scarlet); font-weight: 500; }
 
   /* Issues: a printed menu rather than a wall of cards */
-  .issues { margin-top: 10px; display: grid; grid-template-columns: 1fr 1fr; grid-auto-rows: 1fr; flex: 1; min-height: 0; border-top: 1px solid var(--rule); }
+  .issues { margin-top: 10px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-auto-rows: 1fr; flex: 1; min-height: 0; border-top: 1px solid var(--rule); }
   /* Each issue is a real button (keyboard, VoiceOver and Switch Control can reach it). Issues with
      sub-choices (Wi-Fi) show a row of choice buttons under it once picked. */
   .issue { display: flex; flex-direction: column; justify-content: center; text-align: left; font-size: clamp(1.05rem, 2.5vh, 1.3rem); font-weight: 500;
@@ -103,10 +103,10 @@
   .issue .icon { width: 26px; height: 26px; color: var(--soft); }
   .issue .main { display: flex; align-items: center; gap: 14px; width: 100%; }
   .issue .tick { margin-left: auto; opacity: 0; color: #fff; }
-  .issue .opts { display: none; gap: 8px; padding: 0 14px 10px; }
+  .issue .opts { display: none; flex-wrap: wrap; gap: 8px; padding: 0 14px 10px; }
   .issue.open .opts { display: flex; }
   .issue.open .tick { display: none; }
-  .opt { flex: 1; min-height: 44px; padding: 8px; border: 2px solid #fff; border-radius: 2px; color: #fff; font-size: 1rem; font-weight: 600; font-style: normal; }
+  .opt { flex: 1 0 auto; min-height: 44px; padding: 8px 10px; white-space: nowrap; border: 2px solid #fff; border-radius: 2px; color: #fff; font-size: 1rem; font-weight: 600; font-style: normal; }
   .opt[aria-pressed="true"] { background: #fff; color: var(--ink); }
   .opt[aria-pressed="true"]::before { content: ""; display: inline-block; width: .55em; height: .55em; border-radius: 50%; background: var(--scarlet); margin-right: .45em; vertical-align: .05em; }
   .issue:active { background: var(--shade); }
@@ -362,6 +362,8 @@ let selected = null;     // issue label, OTHER, or null
 let sub = null;          // chosen sub-choice, e.g. "eduroam"
 let subOptions = [];     // sub-choices of the selected issue
 let minDesc = 10;
+let minOther = 2; // a sub-choice "Other" just needs a name, e.g. which software
+const isOtherSub = () => !!sub && /^other$/i.test(sub);
 let idleTimer = null;
 let usingNetid = true;
 let hasSeating = false;
@@ -393,22 +395,28 @@ setInterval(tick, 15000); tick();
 function check() {
   const who = usingNetid ? NETID_RE.test($('netid').value.trim())
     : !!$('name').value.trim() && EMAIL_RE.test($('email').value.trim());
-  const needDesc = selected === OTHER; // a topic button is required; "Something else" needs a description
+  // A topic button is required. "Something else" needs a description, and a sub-choice
+  // "Other" (e.g. Software install · Other) needs them to type which one.
+  const otherSub = isOtherSub();
+  const needDesc = selected === OTHER || otherSub;
   const len = $('desc').value.trim().length;
-  return { who, needDesc, desc: !needDesc || len >= minDesc, len, subOk: !subOptions.length || !!sub };
+  return { who, needDesc, otherSub, desc: !needDesc || len >= (otherSub ? minOther : minDesc), len, subOk: !subOptions.length || !!sub };
 }
+
+// "Software install" -> "software", for "Which software?"
+const otherNoun = () => (selected || '').replace(/\s+install$/i, '').toLowerCase();
 
 function update() {
   const s = check();
   $('more').classList.toggle('big', s.needDesc);
-  $('descLabel').textContent = s.needDesc ? 'Short description' : 'Anything we should know';
+  $('descLabel').textContent = s.otherSub ? `Which ${otherNoun()}?` : s.needDesc ? 'Short description' : 'Anything we should know';
   let tag = 'Optional'; let cls = '';
   // No running count and no "Got it": the field just says it's required. A too-short description
   // is only flagged when they press Check in.
   if (s.needDesc) { tag = 'Required'; cls = 'req'; }
   $('descReq').textContent = tag;
   $('descReq').className = cls;
-  $('desc').placeholder = s.needDesc ? 'What do you need help with?' : '';
+  $('desc').placeholder = s.otherSub ? '' : s.needDesc ? 'What do you need help with?' : '';
   $('more').classList.toggle('needed', s.needDesc && tried && !s.desc);
   // Tell screen readers which fields are wrong once they've tried to check in (WCAG 3.3.1).
   const bad = (id, v) => { if (tried && v) $(id).setAttribute('aria-invalid', 'true'); else $(id).removeAttribute('aria-invalid'); };
@@ -473,6 +481,7 @@ function issueButton(label, value, iconName, extra, options) {
         e.currentTarget.setAttribute('aria-pressed', 'true');
         sub = o;
         update();
+        if (isOtherSub()) setTimeout(() => $('desc').focus(), 260);
       },
     }, o))));
   }
@@ -546,7 +555,13 @@ async function load() {
     consent = info.consent || null;
     // Only the help desk has a waiting area, so only it tells people to sit down.
     hasSeating = /help\s*desk/i.test(info.location || '');
-    helpFor = Object.fromEntries(info.issues.filter((i) => i.help).map((i) => [i.label, i.help]));
+    minOther = info.minOther || 2;
+    // Keyed by "Label" and "Label · Choice"; a choice's own link wins (e.g. eduroam vs RUatHome).
+    helpFor = {};
+    info.issues.forEach((i) => {
+      if (i.help) helpFor[i.label] = i.help;
+      Object.entries(i.optionHelp || {}).forEach(([o, h]) => { helpFor[`${i.label} · ${o}`] = h; });
+    });
     $('issues').replaceChildren(...info.issues.map((i) => issueButton(i.label, i.label, iconFor(i.label), '', i.options)),
       issueButton('Something else', OTHER, 'pencil-line', 'other'));
     clearIssues();
@@ -561,7 +576,7 @@ $('f').onsubmit = async (e) => {
   if (!s.who) return nudge(usingNetid ? 'netidBox' : 'nameBox', usingNetid ? 'Enter your NetID, like abc123.' : 'Enter your name and a valid email.');
   if (!selected) return nudge('issues', 'Pick what you need help with. If nothing fits, choose Something else.');
   if (!s.subOk) return nudge('issues', `Which ${selected}? Tap ${subOptions.join(' or ')}.`);
-  if (!s.desc) return nudge('more', 'Add a short description of the problem.');
+  if (!s.desc) return nudge('more', s.otherSub ? `Type which ${otherNoun()} you need help with.` : 'Add a short description of the problem.');
 
   const body = {
     netid: usingNetid ? $('netid').value.trim() : '',
@@ -578,7 +593,7 @@ $('f').onsubmit = async (e) => {
     $('stubTime').textContent = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
     $('stubWho').textContent = body.netid ? body.netid.toLowerCase() : body.name.split(' ')[0];
     $('stubText').textContent = hasSeating ? 'grab a seat. A consultant will come find you.' : 'a consultant will be with you shortly.';
-    const help = selected !== OTHER ? helpFor[selected] : null;
+    const help = selected === OTHER ? null : (sub && helpFor[`${selected} · ${sub}`]) || helpFor[selected] || null;
     if (consent) showConsent(r.id, help); else showDone(r.id, help);
   } catch (x) {
     if (x.status === 401) showOff();

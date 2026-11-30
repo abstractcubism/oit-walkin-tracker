@@ -2,7 +2,7 @@ const path = require('path');
 const express = require('express');
 const QRCode = require('qrcode');
 const config = require('./config');
-const { db, now, parseOptions, getSetting, setSetting } = require('./db');
+const { db, now, parseOptions, parseOptionHelp, isOtherOption, getSetting, setSetting } = require('./db');
 const auth = require('./auth');
 const slack = require('./slack');
 const walkins = require('./walkins');
@@ -182,22 +182,30 @@ const consentSettings = () => ({
 app.get('/api/kiosk/info', auth.requireDevice, async (req, res, next) => {
   try {
     db.prepare('UPDATE devices SET last_seen = ? WHERE id = ?').run(now(), req.device.id);
-    const rows = db.prepare('SELECT label, options, help_url, help_title FROM issue_types WHERE active = 1 ORDER BY sort, label').all();
+    const rows = db.prepare('SELECT label, options, help_url, help_title, option_help FROM issue_types WHERE active = 1 ORDER BY sort, label').all();
     const c = consentSettings();
     res.json({
       location: req.device.location_name,
       minDescription: MIN_DESCRIPTION,
+      minOther: MIN_OTHER,
       consent: c.on ? { text: c.text, url: c.url || null, qr: c.url ? await qrSvg(c.url) : null } : null,
-      issues: await Promise.all(rows.map(async (r) => ({
-        label: r.label,
-        options: parseOptions(r.options),
-        help: r.help_url ? { url: r.help_url, title: r.help_title || '', qr: await qrSvg(r.help_url) } : null,
-      }))),
+      issues: await Promise.all(rows.map(async (r) => {
+        const options = parseOptions(r.options);
+        const optionHelp = {};
+        for (const [o, h] of Object.entries(parseOptionHelp(r.option_help, options))) optionHelp[o] = { ...h, qr: await qrSvg(h.url) };
+        return {
+          label: r.label,
+          options,
+          help: r.help_url ? { url: r.help_url, title: r.help_title || '', qr: await qrSvg(r.help_url) } : null,
+          optionHelp,
+        };
+      })),
     });
   } catch (e) { next(e); }
 });
 
 const MIN_DESCRIPTION = 10; // characters, when no issue button is picked
+const MIN_OTHER = 2; // characters, for a sub-choice "Other" (e.g. the name of the software)
 const NETID_RE = /^[a-z]{2,8}[0-9]{1,6}$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -223,6 +231,7 @@ app.post('/api/kiosk/walkins', auth.requireDevice, (req, res) => {
     const opts = parseOptions(known.options);
     if (opts.length && !opts.includes(option)) return bad(res, `Pick which ${label} it is: ${opts.join(' or ')}.`);
     if (!opts.length && option) return bad(res, 'Please pick one of the issue buttons.');
+    if (isOtherOption(option) && description.length < MIN_OTHER) return bad(res, `Type which ${label.replace(/ install$/i, '').toLowerCase()} you need help with.`);
   } else if (description.length < MIN_DESCRIPTION) {
     return bad(res, 'Tap the issue that fits best, or tell us a bit more about what you need.');
   }
@@ -518,6 +527,18 @@ app.post('/api/admin/issues', auth.requireAdmin, (req, res) => {
     if (u.length > 300) return bad(res, 'That link is too long for a QR code people can scan easily.');
     extra.help_url = u;
     extra.help_title = clean(req.body.help_title, 80);
+  }
+  // Self-help links per sub-choice: { "eduroam": { url, title } }. Blank links are dropped.
+  if (req.body.option_help && typeof req.body.option_help === 'object') {
+    const out = {};
+    for (const [k, v] of Object.entries(req.body.option_help)) {
+      const u = String((v && v.url) || '').trim();
+      if (!u) continue;
+      if (!/^https:\/\/[^\s]+$/i.test(u)) return bad(res, `The self-help link for ${clean(k, 40)} must start with https://`);
+      if (u.length > 300) return bad(res, 'That link is too long for a QR code people can scan easily.');
+      out[clean(k, 40)] = { url: u, title: clean(v.title, 80) };
+    }
+    extra.option_help = JSON.stringify(out);
   }
   saveRow(res, { table: 'issue_types', col: 'label', max: 60, body: req.body, extra });
 });
