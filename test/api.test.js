@@ -263,8 +263,18 @@ test('self-help QR on the check-in screen', async () => {
   const issues = (await staff('GET', '/api/admin')).body.issues;
   const pw = issues.find((i) => i.label === 'NetID password');
   const canvas = issues.find((i) => i.label === 'Canvas');
-  assert.match(pw.help_url, /^https:\/\/netid\.rutgers\.edu\//, 'starter link for NetID password');
+  const kb = /^https:\/\/ithelp\.rutgers\.edu\/sp\?id=kb_article_view&sys_kb_id=[0-9a-f]{32}$/;
+  assert.match(pw.help_url, kb, 'KB article for NetID password');
+  assert.match(issues.find((i) => i.label === 'Duo / 2FA').help_url, kb);
+  assert.match(issues.find((i) => i.label === 'Printing').help_url, kb);
   assert.ok(!canvas.help_url, 'no link where self-help does not fit');
+  assert.ok(!issues.find((i) => i.label === 'Laptop / hardware').help_url);
+  const wifi = issues.find((i) => i.label === 'Wi-Fi');
+  assert.ok(!wifi.help_url, 'Wi-Fi links are per network');
+  assert.deepEqual(Object.keys(JSON.parse(wifi.option_help)), ['eduroam', 'RUatHome']);
+  const sw = issues.find((i) => i.label === 'Software install');
+  assert.equal(sw.options, 'Microsoft,Adobe,Zoom,Other');
+  assert.ok(!sw.help_url);
 
   // Admin sets, rejects and clears links.
   assert.equal((await staff('POST', '/api/admin/issues', { id: canvas.id, help_url: 'javascript:alert(1)' })).status, 400);
@@ -278,7 +288,23 @@ test('self-help QR on the check-in screen', async () => {
   const c = info.issues.find((i) => i.label === 'Canvas');
   assert.equal(c.help.title, 'Canvas for students');
   assert.match(c.help.qr, /^<svg/);
-  assert.equal(info.issues.find((i) => i.label === 'Printing').help, null);
+  const wi = info.issues.find((i) => i.label === 'Wi-Fi');
+  assert.equal(wi.help, null);
+  assert.equal(wi.optionHelp.eduroam.title, 'Connect to eduroam');
+  assert.match(wi.optionHelp.RUatHome.qr, /^<svg/);
+  assert.deepEqual(info.issues.find((i) => i.label === 'Software install').optionHelp, {});
+
+  // Software install · Other needs them to type which software; the named ones don't.
+  assert.equal((await ipad('POST', '/api/kiosk/walkins', { netid: 'sw1', issue_type: 'Software install · Other' })).status, 400);
+  assert.equal((await ipad('POST', '/api/kiosk/walkins', { netid: 'sw1', issue_type: 'Software install · Other', description: 'SPSS' })).status, 200);
+  assert.equal((await ipad('POST', '/api/kiosk/walkins', { netid: 'sw2', issue_type: 'Software install · Adobe' })).status, 200);
+
+  // Admin sets per-choice links; bad ones are refused.
+  assert.equal((await staff('POST', '/api/admin/issues', { id: wifi.id, option_help: { eduroam: { url: 'http://x' } } })).status, 400);
+  assert.equal((await staff('POST', '/api/admin/issues', { id: wifi.id, option_help: { eduroam: { url: 'https://example.edu/e', title: 'E' }, RUatHome: { url: '' } } })).status, 200);
+  const w2 = (await ipad('GET', '/api/kiosk/info')).body.issues.find((i) => i.label === 'Wi-Fi');
+  assert.deepEqual(Object.keys(w2.optionHelp), ['eduroam']);
+  assert.equal(w2.optionHelp.eduroam.url, 'https://example.edu/e');
   assert.equal((await staff('POST', '/api/admin/issues', { id: canvas.id, help_url: '' })).status, 200);
   assert.equal((await ipad('GET', '/api/kiosk/info')).body.issues.find((i) => i.label === 'Canvas').help, null, 'cleared');
 
