@@ -103,10 +103,15 @@
   .issue .icon { width: 26px; height: 26px; color: var(--soft); }
   .issue .main { display: flex; align-items: center; gap: 14px; width: 100%; }
   .issue .tick { margin-left: auto; opacity: 0; color: #fff; }
-  .issue .opts { display: none; flex-wrap: wrap; gap: 8px; padding: 0 14px 10px; }
-  .issue.open .opts { display: flex; }
+  /* Sub-choices are one ruled strip, not a stack of boxes: as many 44px-tall cells per row as fit
+     (Software's four sit 2x2 in landscape and in one row in portrait). */
+  .issue .opts { display: none; grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); margin: 0 14px 12px;
+    border-top: 1px solid var(--opt-line); border-left: 1px solid var(--opt-line); }
+  .issue.open .opts { display: grid; }
   .issue.open .tick { display: none; }
-  .opt { flex: 1 0 auto; min-height: 44px; padding: 8px 10px; white-space: nowrap; border: 2px solid #fff; border-radius: 2px; color: #fff; font-size: 1rem; font-weight: 600; font-style: normal; }
+  .opt { min-height: 44px; padding: 4px 8px; white-space: nowrap; border-right: 1px solid var(--opt-line); border-bottom: 1px solid var(--opt-line);
+    color: #fff; font-size: .95rem; font-weight: 500; font-style: normal; }
+  .issue { --opt-line: rgba(255,255,255,.6); }
   .opt[aria-pressed="true"] { background: #fff; color: var(--ink); }
   .opt[aria-pressed="true"]::before { content: ""; display: inline-block; width: .55em; height: .55em; border-radius: 50%; background: var(--scarlet); margin-right: .45em; vertical-align: .05em; }
   .issue:active { background: var(--shade); }
@@ -362,14 +367,14 @@ function check() {
   const who = usingNetid ? NETID_RE.test($('netid').value.trim())
     : !!$('name').value.trim() && EMAIL_RE.test($('email').value.trim());
   // A topic button is required. "Something else" needs a description, and a sub-choice
-  // "Other" (e.g. Software install · Other) needs them to type which one.
+  // "Other" (e.g. Software · Other) needs them to type which one.
   const otherSub = isOtherSub();
   const needDesc = selected === OTHER || otherSub;
   const len = $('desc').value.trim().length;
   return { who, needDesc, otherSub, desc: !needDesc || len >= (otherSub ? minOther : minDesc), len, subOk: !subOptions.length || !!sub };
 }
 
-// "Software install" -> "software", for "Which software?"
+// "Software" -> "software", for "Which software?" (older names ended in "install")
 const otherNoun = () => (selected || '').replace(/\s+install$/i, '').toLowerCase();
 
 function update() {

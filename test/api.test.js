@@ -327,18 +327,18 @@ test('self-help QR on the check-in screen', async () => {
   const staff = client();
   await staff('POST', '/api/auth/dev', { email: 'boss@oit.rutgers.edu' });
   const issues = (await staff('GET', '/api/admin')).body.issues;
-  const pw = issues.find((i) => i.label === 'NetID password');
+  const pw = issues.find((i) => i.label === 'NetID Password');
   const canvas = issues.find((i) => i.label === 'Canvas');
   const kb = /^https:\/\/ithelp\.rutgers\.edu\/sp\?id=kb_article_view&sys_kb_id=[0-9a-f]{32}$/;
-  assert.match(pw.help_url, kb, 'KB article for NetID password');
+  assert.match(pw.help_url, kb, 'KB article for NetID Password');
   assert.match(issues.find((i) => i.label === 'Duo / 2FA').help_url, kb);
   assert.match(issues.find((i) => i.label === 'Printing').help_url, kb);
   assert.ok(!canvas.help_url, 'no link where self-help does not fit');
-  assert.ok(!issues.find((i) => i.label === 'Laptop / hardware').help_url);
+  assert.ok(!issues.find((i) => i.label === 'Laptop / Hardware').help_url);
   const wifi = issues.find((i) => i.label === 'Wi-Fi');
   assert.ok(!wifi.help_url, 'Wi-Fi links are per network');
   assert.deepEqual(Object.keys(JSON.parse(wifi.option_help)), ['eduroam', 'RUatHome']);
-  const sw = issues.find((i) => i.label === 'Software install');
+  const sw = issues.find((i) => i.label === 'Software');
   assert.equal(sw.options, 'Microsoft,Adobe,Zoom,Other');
   assert.ok(!sw.help_url);
 
@@ -358,12 +358,12 @@ test('self-help QR on the check-in screen', async () => {
   assert.equal(wi.help, null);
   assert.equal(wi.optionHelp.eduroam.title, 'Connect to eduroam');
   assert.match(wi.optionHelp.RUatHome.qr, /^<svg/);
-  assert.deepEqual(info.issues.find((i) => i.label === 'Software install').optionHelp, {});
+  assert.deepEqual(info.issues.find((i) => i.label === 'Software').optionHelp, {});
 
-  // Software install · Other needs them to type which software; the named ones don't.
-  assert.equal((await ipad('POST', '/api/kiosk/walkins', { netid: 'sw1', issue_type: 'Software install · Other' })).status, 400);
-  assert.equal((await ipad('POST', '/api/kiosk/walkins', { netid: 'sw1', issue_type: 'Software install · Other', description: 'SPSS' })).status, 200);
-  assert.equal((await ipad('POST', '/api/kiosk/walkins', { netid: 'sw2', issue_type: 'Software install · Adobe' })).status, 200);
+  // Software · Other needs them to type which software; the named ones don't.
+  assert.equal((await ipad('POST', '/api/kiosk/walkins', { netid: 'sw1', issue_type: 'Software · Other' })).status, 400);
+  assert.equal((await ipad('POST', '/api/kiosk/walkins', { netid: 'sw1', issue_type: 'Software · Other', description: 'SPSS' })).status, 200);
+  assert.equal((await ipad('POST', '/api/kiosk/walkins', { netid: 'sw2', issue_type: 'Software · Adobe' })).status, 200);
 
   // Admin sets per-choice links; bad ones are refused.
   assert.equal((await staff('POST', '/api/admin/issues', { id: wifi.id, option_help: { eduroam: { url: 'http://x' } } })).status, 400);
@@ -375,7 +375,7 @@ test('self-help QR on the check-in screen', async () => {
   assert.equal((await ipad('GET', '/api/kiosk/info')).body.issues.find((i) => i.label === 'Canvas').help, null, 'cleared');
 
   // "I'm all set" takes them out of line as self-solved.
-  const id = (await ipad('POST', '/api/kiosk/walkins', { netid: 'sel123', issue_type: 'NetID password' })).body.id;
+  const id = (await ipad('POST', '/api/kiosk/walkins', { netid: 'sel123', issue_type: 'NetID Password' })).body.id;
   const other = client();
   await other('POST', '/api/auth/dev', { email: 'boss@oit.rutgers.edu' });
   await other('POST', '/api/kiosk/setup', { location_id: loc.id });
@@ -387,7 +387,7 @@ test('self-help QR on the check-in screen', async () => {
   assert.equal((await ipad('POST', `/api/kiosk/walkins/${id}/self-solved`, {})).status, 409, 'only once');
 
   // Claimed walk-ins can't be dropped from the iPad; consultants can mark it instead.
-  const id2 = (await ipad('POST', '/api/kiosk/walkins', { netid: 'sel456', issue_type: 'NetID password' })).body.id;
+  const id2 = (await ipad('POST', '/api/kiosk/walkins', { netid: 'sel456', issue_type: 'NetID Password' })).body.id;
   await staff('POST', `/api/walkins/${id2}/claim`, {});
   assert.equal((await ipad('POST', `/api/kiosk/walkins/${id2}/self-solved`, {})).status, 409);
   assert.equal((await staff('POST', `/api/walkins/${id2}/left`, { reason: 'self_solved' })).body.close_reason, 'self_solved');
@@ -397,7 +397,7 @@ test('self-help QR on the check-in screen', async () => {
   // Reports count it separately from no-shows.
   const r = (await staff('GET', '/api/reports')).body;
   assert.ok(r.totals.self_solved >= 2);
-  assert.ok(r.byIssue.find((x) => x.label === 'NetID password').self_solved >= 2);
+  assert.ok(r.byIssue.find((x) => x.label === 'NetID Password').self_solved >= 2);
   const csv = (await staff('GET', '/api/reports/export.csv')).body;
   assert.match(csv, /close_reason/);
   assert.match(csv, /self_solved/);
@@ -419,7 +419,7 @@ test('permission form: signed in DocuSign on a phone', async () => {
   assert.match(info.consent.qr, /^<svg/);
   assert.equal((await staff('GET', '/api/me')).body.consentOn, true);
 
-  const checkIn = async (netid) => (await ipad('POST', '/api/kiosk/walkins', { netid, issue_type: 'Laptop / hardware' })).body.id;
+  const checkIn = async (netid) => (await ipad('POST', '/api/kiosk/walkins', { netid, issue_type: 'Laptop / Hardware' })).body.id;
 
   // Signing happens in DocuSign: the iPad only records that they scanned the code.
   const a = await checkIn('frm111');

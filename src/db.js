@@ -81,14 +81,32 @@ if (db.prepare('SELECT COUNT(*) AS n FROM locations').get().n === 0) {
 if (db.prepare('SELECT COUNT(*) AS n FROM issue_types').get().n === 0) {
   const ins = db.prepare('INSERT INTO issue_types (label, sort) VALUES (?, ?)');
   // Seven buttons plus the built-in "Something else" fills the iPad's 2-column grid evenly.
-  ['Duo / 2FA', 'NetID password', 'Wi-Fi', 'Canvas', 'Printing', 'Software install', 'Laptop / hardware']
+  ['Duo / 2FA', 'NetID Password', 'Wi-Fi', 'Canvas', 'Printing', 'Software', 'Laptop / Hardware']
     .forEach((l, i) => ins.run(l, (i + 1) * 10));
 }
 // Optional sub-choices for an issue button, comma-separated (e.g. Wi-Fi -> eduroam, RUatHome).
 try { db.exec('ALTER TABLE issue_types ADD COLUMN options TEXT'); } catch { /* already there */ }
 
-// Databases created before Nov 2026 had an "Email" button in the defaults; hide it if untouched.
 db.exec('CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)');
+// Button names Leah tidied up (Dec 2026). Renames untouched buttons and the walk-ins already
+// logged under them (e.g. "Software install · Adobe" -> "Software · Adobe"), so reports, the
+// Sheet and Slack all show one name per issue. A button an admin renamed is left alone.
+if (!db.prepare("SELECT 1 FROM meta WHERE key = 'issue_labels_v3'").get()) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    for (const [from, to] of [['NetID password', 'NetID Password'], ['Software install', 'Software'], ['Laptop / hardware', 'Laptop / Hardware']]) {
+      if (db.prepare('SELECT 1 FROM issue_types WHERE label = ?').get(to)) continue;
+      if (!db.prepare('UPDATE issue_types SET label = ? WHERE label = ?').run(to, from).changes) continue;
+      db.prepare('UPDATE walkins SET issue_type = ? WHERE issue_type = ?').run(to, from);
+      const prefix = from + ' · ';
+      db.prepare('UPDATE walkins SET issue_type = ? || substr(issue_type, ?) WHERE substr(issue_type, 1, ?) = ?')
+        .run(to + ' · ', prefix.length + 1, prefix.length, prefix);
+    }
+    db.prepare("INSERT INTO meta (key, value) VALUES ('issue_labels_v3', '1')").run();
+    db.exec('COMMIT');
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+}
+// Databases created before Nov 2026 had an "Email" button in the defaults; hide it if untouched.
 if (!db.prepare("SELECT 1 FROM meta WHERE key = 'drop_email_default'").get()) {
   db.prepare("UPDATE issue_types SET active = 0 WHERE label = 'Email' AND sort = 40").run();
   db.prepare("INSERT INTO meta (key, value) VALUES ('drop_email_default', '1')").run();
@@ -133,7 +151,7 @@ try { db.exec('ALTER TABLE walkins ADD COLUMN close_reason TEXT'); } catch { /* 
 // Starter self-help links (official Rutgers pages, checked Nov 2026). Admins can change or clear them.
 if (!db.prepare("SELECT 1 FROM meta WHERE key = 'help_links_v1'").get()) {
   const set = db.prepare("UPDATE issue_types SET help_url = ?, help_title = ? WHERE label = ? AND help_url IS NULL");
-  set.run('https://netid.rutgers.edu/displayForgottenPasswordForm.htm', 'Reset a forgotten NetID password', 'NetID password');
+  set.run('https://netid.rutgers.edu/displayForgottenPasswordForm.htm', 'Reset a forgotten NetID password', 'NetID Password');
   set.run('https://it.rutgers.edu/eduroam/', 'Set up eduroam Wi-Fi on your device', 'Wi-Fi');
   db.prepare("INSERT INTO meta (key, value) VALUES ('help_links_v1', '1')").run();
 }
@@ -147,7 +165,7 @@ if (!db.prepare("SELECT 1 FROM meta WHERE key = 'help_links_v2'").get()) {
   const set = db.prepare(`UPDATE issue_types SET help_url = ?, help_title = ?
                           WHERE label = ? AND (help_url IS NULL OR help_url = '' OR help_url = ?)`);
   set.run(kb('768b57413bbbc310d2a63b44c3e45aff'), 'Add, remove or rename your Duo devices', 'Duo / 2FA', '');
-  set.run(kb('8055e0853b168310c1df4d0864e45a84'), 'Reset a forgotten NetID password', 'NetID password',
+  set.run(kb('8055e0853b168310c1df4d0864e45a84'), 'Reset a forgotten NetID password', 'NetID Password',
     'https://netid.rutgers.edu/displayForgottenPasswordForm.htm');
   set.run(kb('497df66bfbba0390b99ef5bef4efdcda'), 'Print from a laptop or mobile device', 'Printing', '');
   // Wi-Fi gets one article per network instead of one for the whole button.
@@ -158,7 +176,7 @@ if (!db.prepare("SELECT 1 FROM meta WHERE key = 'help_links_v2'").get()) {
       RUatHome: { url: kb('ec759eeb93ec1f101eefb2d97bba1019'), title: 'Connect your devices to RUatHome' },
     }));
   // Software: quick choices for the common ones. "Other" asks them to type which software.
-  db.prepare("UPDATE issue_types SET options = 'Microsoft,Adobe,Zoom,Other' WHERE label = 'Software install' AND (options IS NULL OR options = '')").run();
+  db.prepare("UPDATE issue_types SET options = 'Microsoft,Adobe,Zoom,Other' WHERE label = 'Software' AND (options IS NULL OR options = '')").run();
   db.prepare("INSERT INTO meta (key, value) VALUES ('help_links_v2', '1')").run();
 }
 
