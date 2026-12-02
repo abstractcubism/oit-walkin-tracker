@@ -87,9 +87,14 @@ function routeApi(method, path, body, ctx) {
   const route = `${method} ${seg.map((s) => (/^\d+$/.test(s) ? ':id' : s)).join('/')}`;
   const idParam = Number(seg.filter((s) => /^\d+$/.test(s))[0]);
 
-  const needUser = () => (ctx.user ? null : bad(ctx.email
-    ? 'Your account is not on the consultant list. Ask an admin to add you.'
-    : 'Open this app while signed in to your Rutgers Google account.', ctx.email ? 403 : 401));
+  const needUser = () => {
+    if (ctx.user) return null;
+    if (!ctx.email) return bad('Open this app while signed in to your Rutgers Google account.', 401);
+    // The shell shows a full-page message with this email, so people know which account to add.
+    const r = bad('Your account is not on the consultant list. Ask an admin to add you.', 403);
+    r.body.notListed = ctx.email;
+    return r;
+  };
   const needAdmin = () => needUser() || (ctx.user.role === 'admin' ? null : bad('Admins only.', 403));
   const needDevice = () => (ctx.device ? null : bad('This iPad is not set up.', 401));
   const needDisplay = () => (ctx.display ? null : bad('This screen is not linked.', 401));

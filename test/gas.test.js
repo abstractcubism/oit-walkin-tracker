@@ -48,7 +48,9 @@ test('builds every page with the shim and no leftover server paths', () => {
 test('only signed-in people on the consultant list get in', () => {
   const { g } = fresh();
   assert.equal(g.as('').api('GET', '/api/me').status, 401);
-  assert.equal(g.as('student@scarletmail.rutgers.edu').api('GET', '/api/me').status, 403);
+  const stranger = g.as('student@scarletmail.rutgers.edu').api('GET', '/api/me');
+  assert.equal(stranger.status, 403);
+  assert.equal(stranger.body.notListed, 'student@scarletmail.rutgers.edu', 'shell shows which account to add');
   assert.equal(g.as(CONSULTANT).api('GET', '/api/me').body.name, 'Alex Consultant');
   assert.equal(g.as(CONSULTANT).api('GET', '/api/admin').status, 403);
   assert.equal(g.as(ADMIN).api('GET', '/api/admin').status, 200);
