@@ -39,7 +39,7 @@
 <body>
 <main>
   <a class="back" href="/dashboard"><span aria-hidden="true">←</span> Back to queue</a>
-  <div id="app"></div>
+  <div id="app"><div class="card"><div class="skel-lines" role="status"><span class="sr-only">Loading walk-in</span><i class="skel" aria-hidden="true"></i><i class="skel" aria-hidden="true"></i><i class="skel" aria-hidden="true"></i><i class="skel" aria-hidden="true"></i><i class="skel" aria-hidden="true"></i><i class="skel" aria-hidden="true"></i></div></div></div>
 </main>
 <script src="/common.js"></script>
 <script src="/icons.js"></script>
@@ -217,16 +217,19 @@ function consentCell(w, open) {
   ];
 }
 
-async function load() {
-  try { render(await api(`/api/walkins/${id}`)); } catch (e) {
+async function load(first) {
+  try { render(await (first || api(`/api/walkins/${id}`))); } catch (e) {
     document.getElementById('app').replaceChildren(el('p', { class: 'card' }, e.message));
   }
 }
 
 (async () => {
   me = await staffNav('/dashboard');
+  // Ask for the walk-in and the people list at the same time.
+  const first = api(`/api/walkins/${id}`);
+  first.catch(() => {}); // load() reports it
   if (isSupervisor(me.role)) { try { people = await api('/api/consultants'); } catch { people = []; } }
-  load();
+  load(first);
 })();
 </script>
 </body>

@@ -17,9 +17,23 @@ function doGet(e) {
     return HtmlService.createHtmlOutput('<p style="font:16px sans-serif;margin:2em">Open the walk-in tracker from the staff link while signed in to your Rutgers Google account.</p>')
       .setTitle('OIT Walk-ins');
   }
-  return HtmlService.createHtmlOutputFromFile('Shell')
+  const t = HtmlService.createTemplateFromFile('Shell');
+  t.boot = bootJson();
+  return t.evaluate()
     .setTitle('OIT Walk-ins')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1, viewport-fit=cover');
+}
+
+// Sent with the first load, so moving between pages needs no trip to the server: every page's
+// HTML, and who is signed in (for a browser that isn't an iPad or TV, which the shell checks).
+// Escaped so it can sit inside a <script> tag.
+function bootJson() {
+  Db.resetCache();
+  const pages = {};
+  PAGES.forEach((n) => { pages[n] = page(n); });
+  let me = null;
+  try { me = routeApi('GET', '/api/me', null, callerContext({})); } catch (err) { console.error(err); }
+  return JSON.stringify({ pages, me }).replace(/</g, '\\u003c');
 }
 
 // One page's HTML. Only the known pages, so nothing else in the project can be read this way.

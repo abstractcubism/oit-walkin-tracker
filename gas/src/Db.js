@@ -2,8 +2,12 @@
 // (they're protected so only the script's owner can edit them).
 //
 // Every value is stored as plain text, so NetIDs and ticket numbers keep their exact form.
-// Reads are cached for the length of one request; every write happens inside the script lock,
-// so two consultants can never claim the same walk-in.
+// Every write happens inside the script lock, so two consultants can never claim the same walk-in.
+//
+// Speed: reading a tab takes a few hundred milliseconds, and the queue asks every few seconds
+// from every open screen. So the small tabs and the newest walk-ins are also kept in Apps
+// Script's cache (shared by everyone, much faster than the Sheet). Each tab has a version number
+// in the cache; any change bumps it once the change is saved, so nobody is served old rows.
 
 const TABLES = {
   walkins: {
@@ -32,10 +36,57 @@ const TABLES = {
 // The queue, the TV and Slack only look at the newest walk-ins. Older ones still open are rare
 // (they'd be from an earlier day); reports read the whole tab.
 const RECENT_ROWS = 600;
+// Tabs (and the newest-walk-ins view) kept in the shared cache. The activity log isn't: it's
+// only read when someone opens one walk-in.
+const CACHED = { users: true, locations: true, issues: true, devices: true, settings: true, walkins: true };
+const CACHE_SECONDS = 6 * 3600;
 
 const Db = (() => {
   let book = null;
   const mem = {}; // table name -> rows, for this request only
+  const dirty = {}; // tabs changed in this request, whose cache version is bumped once saved
+  let inLock = false;
+
+  // ---------- Shared cache ----------
+  const cache = () => CacheService.getScriptCache();
+  function version(name) {
+    const c = cache();
+    let v = c.get('v:' + name);
+    if (!v) { v = Utilities.getUuid().slice(0, 8); c.put('v:' + name, v, CACHE_SECONDS); }
+    return v;
+  }
+  // Values over 100 KB don't fit in one cache entry, so big ones are split.
+  function cacheGet(key) {
+    const c = cache();
+    const head = c.get(key);
+    if (head == null) return null;
+    if (head.indexOf('parts:') !== 0) return JSON.parse(head);
+    const n = Number(head.slice(6));
+    const keys = Array.from({ length: n }, (_, i) => `${key}#${i}`);
+    const got = c.getAll(keys);
+    if (keys.some((k) => got[k] == null)) return null;
+    return JSON.parse(keys.map((k) => got[k]).join(''));
+  }
+  function cachePut(key, value) {
+    const s = JSON.stringify(value);
+    const c = cache();
+    const SIZE = 90000;
+    try {
+      if (s.length <= SIZE) return c.put(key, s, CACHE_SECONDS);
+      const parts = {};
+      for (let i = 0; i * SIZE < s.length; i++) parts[`${key}#${i}`] = s.slice(i * SIZE, (i + 1) * SIZE);
+      c.putAll(parts, CACHE_SECONDS);
+      c.put(key, 'parts:' + Object.keys(parts).length, CACHE_SECONDS);
+    } catch (e) { /* too big or cache busy: just read the Sheet next time */ }
+  }
+  function bumpVersions() {
+    const names = Object.keys(dirty);
+    if (!names.length) return;
+    const c = cache();
+    const next = {};
+    names.forEach((n) => { next['v:' + n] = Utilities.getUuid().slice(0, 8); delete dirty[n]; });
+    c.putAll(next, CACHE_SECONDS);
+  }
 
   function spreadsheet() {
     if (book) return book;
@@ -73,6 +124,13 @@ const Db = (() => {
     const key = recent ? `${name}:${recent}` : name;
     if (mem[name]) return recent ? mem[name].slice(-recent) : mem[name];
     if (mem[key]) return mem[key];
+    // The whole walk-ins tab can be large; only its newest rows go in the shared cache.
+    const useCache = CACHED[name] && (name !== 'walkins' || recent) && !dirty[name];
+    const ckey = useCache ? `t:${key}:${version(name)}` : null;
+    if (ckey) {
+      const hit = cacheGet(ckey);
+      if (hit) { mem[key] = hit; return hit; }
+    }
     const sh = sheet(name);
     const last = sh.getLastRow();
     const width = TABLES[name].cols.length;
@@ -82,6 +140,7 @@ const Db = (() => {
       rows = sh.getRange(first, 1, last - first + 1, width).getValues().map((v, i) => toRow(name, v, first + i));
     }
     mem[key] = rows;
+    if (ckey) cachePut(ckey, rows);
     return rows;
   }
 
@@ -89,7 +148,16 @@ const Db = (() => {
 
   function write(name, rowNumber, o) {
     const values = [toValues(name, o)];
-    sheet(name).getRange(rowNumber, 1, 1, values[0].length).setNumberFormat('@').setValues(values);
+    const sh = sheet(name);
+    // Tabs start with 1,000 rows; add room (as plain text) when they fill up.
+    const max = sh.getMaxRows();
+    if (rowNumber > max) {
+      sh.insertRowsAfter(max, Math.max(500, rowNumber - max));
+      sh.getRange(max + 1, 1, sh.getMaxRows() - max, values[0].length).setNumberFormat('@');
+    }
+    sh.getRange(rowNumber, 1, 1, values[0].length).setValues(values);
+    dirty[name] = true;
+    if (!inLock) { SpreadsheetApp.flush(); bumpVersions(); }
   }
 
   // Ids only ever grow, and new rows go at the bottom, so the next id is the last row's id + 1.
@@ -127,13 +195,18 @@ const Db = (() => {
   function locked(fn) {
     const lock = LockService.getScriptLock();
     if (!lock.tryLock(20000)) throw new Error('The app is busy. Try again in a moment.');
+    inLock = true;
     try {
       Object.keys(mem).forEach((k) => delete mem[k]); // re-read inside the lock
       const out = fn();
       SpreadsheetApp.flush();
       return out;
     } finally {
-      lock.releaseLock();
+      // Only now are the changes in the Sheet, so only now may others re-read them into the cache.
+      try { SpreadsheetApp.flush(); bumpVersions(); } finally {
+        inLock = false;
+        lock.releaseLock();
+      }
     }
   }
 

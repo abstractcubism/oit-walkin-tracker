@@ -16,11 +16,11 @@
 <main>
   <div class="page-h"><h1>Admin</h1></div>
   <h2 class="sr-only">Who can sign in</h2>
-  <p class="muted" id="summary"></p>
+  <p class="muted" id="summary"><i class="skel" style="max-width:560px" aria-hidden="true"></i><span class="sr-only">Loading</span></p>
   <div class="card">
     <h3>Consultants</h3>
     <p class="small muted">Only people on this list can sign in with Google. Microsoft @oit accounts are added here automatically the first time they sign in, and you can turn anyone off. When Slack's Claim button is on, people are matched to their Slack account by email the first time they press it; use Edit in the Slack column for anyone who doesn't match.</p>
-    <div style="overflow-x:auto"><table><thead><tr><th>Email</th><th>Name</th><th>Role</th><th class="slackcol">Slack</th><th></th></tr></thead><tbody id="users"></tbody></table></div>
+    <div style="overflow-x:auto"><table><thead><tr><th>Email</th><th>Name</th><th>Role</th><th class="slackcol">Slack</th><th></th></tr></thead><tbody id="users"><tr aria-hidden="true"><td colspan="5"><i class="skel"></i></td></tr><tr aria-hidden="true"><td colspan="5"><i class="skel"></i></td></tr><tr aria-hidden="true"><td colspan="5"><i class="skel"></i></td></tr></tbody></table></div>
     <form class="add row" id="addUser">
       <input id="uEmail" type="email" placeholder="netid@scarletmail.rutgers.edu" required style="flex:2;min-width:220px" aria-label="Email">
       <input id="uName" placeholder="Name (optional)" style="flex:1;min-width:140px" aria-label="Name">
@@ -31,14 +31,14 @@
   <div class="cols">
     <div class="card">
       <h2 class="h3">Locations</h2>
-      <table><tbody id="locs"></tbody></table>
+      <table><tbody id="locs"><tr aria-hidden="true"><td colspan="2"><i class="skel"></i></td></tr><tr aria-hidden="true"><td colspan="2"><i class="skel"></i></td></tr><tr aria-hidden="true"><td colspan="2"><i class="skel"></i></td></tr></tbody></table>
       <form class="add row" id="addLoc"><input id="lName" placeholder="New location" required aria-label="New location" style="flex:1;min-width:140px"><input id="lCampus" placeholder="Campus" list="campuses" aria-label="Campus" style="width:150px"><button class="primary" type="submit">Add</button></form>
       <datalist id="campuses"><option value="Busch"><option value="Livingston"><option value="College Ave"><option value="Cook/Douglass"></datalist>
     </div>
     <div class="card">
       <h2 class="h3">Issue buttons on the iPad</h2>
       <p class="small muted">Lower numbers show first. A self-help link shows as a QR code on the iPad's "You're checked in" screen, for issues people can often fix themselves while they wait.</p>
-      <table><tbody id="issues"></tbody></table>
+      <table><tbody id="issues"><tr aria-hidden="true"><td colspan="2"><i class="skel"></i></td></tr><tr aria-hidden="true"><td colspan="2"><i class="skel"></i></td></tr><tr aria-hidden="true"><td colspan="2"><i class="skel"></i></td></tr></tbody></table>
       <form class="add row" id="addIssue"><input id="iLabel" placeholder="e.g. Duo / 2FA" required maxlength="60" aria-label="New issue"><input id="iSort" type="number" placeholder="Order" style="width:90px" aria-label="Order"><button class="primary" type="submit">Add</button></form>
     </div>
   </div>
@@ -58,7 +58,7 @@
   <div class="card">
     <h2 class="h3">Linked iPads and TV screens</h2>
     <p class="small muted">If an iPad or TV is lost or replaced, unlink it here and it stops working immediately.</p>
-    <div style="overflow-x:auto"><table><thead><tr><th>Location</th><th>Set up by</th><th>Set up</th><th>Last seen</th><th></th></tr></thead><tbody id="devices"></tbody></table></div>
+    <div style="overflow-x:auto"><table><thead><tr><th>Location</th><th>Set up by</th><th>Set up</th><th>Last seen</th><th></th></tr></thead><tbody id="devices"><tr aria-hidden="true"><td colspan="5"><i class="skel"></i></td></tr><tr aria-hidden="true"><td colspan="5"><i class="skel"></i></td></tr><tr aria-hidden="true"><td colspan="5"><i class="skel"></i></td></tr></tbody></table></div>
   </div>
 </main>
 <script src="/common.js"></script>

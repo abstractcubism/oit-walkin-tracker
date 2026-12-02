@@ -53,6 +53,11 @@
   .list { padding: 3.5vh 3.5vw 0 0; border-right: 1px solid var(--rule); display: flex; flex-direction: column; min-height: 0; }
   .side { padding: 3.5vh 0 0 3.5vw; display: flex; flex-direction: column; min-height: 0; }
 
+  /* Gray placeholders until the first answer from the server arrives. */
+  .skel { display: block; height: 1.1em; background: var(--rule); animation: skel-pulse 1.1s ease-in-out infinite alternate; }
+  @keyframes skel-pulse { from { opacity: .9; } to { opacity: .35; } }
+  .skel.inline { display: inline-block; vertical-align: middle; }
+
   .label { font-size: 1.9vh; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: var(--soft); }
 
   /* Waiting list: NetID, issue, time checked in. */
@@ -151,19 +156,19 @@
     <h1 class="place" id="place"></h1>
     <div class="offline hidden" id="offline">Reconnecting</div>
     <div class="clock" id="clock"></div>
-    <div class="helped"><b id="helped">0</b> helped today</div>
+    <div class="helped"><b id="helped"><i class="skel inline" style="width:1em;height:.8em"></i></b> helped today</div>
   </header>
 
   <main>
     <section class="list">
       <h2 class="label" id="waitLabel">Waiting</h2>
-      <div id="rows" role="list" aria-labelledby="waitLabel"></div>
+      <div id="rows" role="list" aria-labelledby="waitLabel"><div class="row" aria-hidden="true"><i class="skel" style="height:5vh"></i><i class="skel" style="height:3vh;width:60%"></i><i class="skel" style="height:3vh;width:8vw"></i></div><div class="row" aria-hidden="true"><i class="skel" style="height:5vh"></i><i class="skel" style="height:3vh;width:60%"></i><i class="skel" style="height:3vh;width:8vw"></i></div><div class="row" aria-hidden="true"><i class="skel" style="height:5vh"></i><i class="skel" style="height:3vh;width:60%"></i><i class="skel" style="height:3vh;width:8vw"></i></div></div>
     </section>
     <section class="side">
-      <div class="count" aria-live="polite" aria-atomic="true"><b id="count">0</b><span id="countText">people waiting</span></div>
+      <div class="count" aria-live="polite" aria-atomic="true"><b id="count"><i class="skel inline" style="width:.8em;height:.8em"></i></b><span id="countText">people waiting</span></div>
       <div class="helping">
         <h2 class="label">With a consultant</h2>
-        <div id="helping"></div>
+        <div id="helping"><i class="skel" style="height:3vh;margin:1.5vh 0;width:80%"></i><i class="skel" style="height:3vh;width:60%"></i></div>
       </div>
     </section>
   </main>

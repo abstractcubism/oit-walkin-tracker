@@ -78,7 +78,11 @@ function describeEvent(e) {
 }
 
 function activityFor(walkinId) {
-  return Db.read('events').filter((e) => e.walkin_id === Number(walkinId)).map((e) => ({
+  // A walk-in's log starts with its check-in, so the newest events are enough unless that's not in them.
+  const id = Number(walkinId);
+  let events = Db.read('events', 3000).filter((e) => e.walkin_id === id);
+  if (!events.length || events[0].action !== 'checked_in') events = Db.read('events').filter((e) => e.walkin_id === id);
+  return events.map((e) => ({
     id: e.id, at: e.at, actor: e.actor, actor_name: e.actor ? userName(e.actor) : null,
     via: e.via, action: e.action, detail: e.detail, text: describeEvent(e),
   }));

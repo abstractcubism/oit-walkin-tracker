@@ -52,7 +52,7 @@
 <main class="wrap" id="main">
   <div class="top">
     <div id="brand"></div>
-    <div class="me"><span id="who"></span><button id="out">Sign out</button></div>
+    <div class="me"><span id="who"><i class="skel inline" style="width:140px" aria-hidden="true"></i></span><button id="out">Sign out</button></div>
   </div>
 
   <a class="big queue" href="/dashboard"><span>Go to the queue<small>See and claim walk-ins</small></span><span id="qIcon"></span></a>
@@ -73,7 +73,7 @@
     <button id="modeKiosk" aria-pressed="true">iPad check-in</button>
     <button id="modeTv" aria-pressed="false">TV queue screen</button>
   </div>
-  <div id="campuses"></div>
+  <div id="campuses"><div role="status" style="display:contents"><span class="sr-only">Loading locations</span><section class="campus" aria-hidden="true"><i class="skel" style="width:120px;height:16px;margin-bottom:16px"></i><div class="grid"><i class="skel" style="height:110px"></i><i class="skel" style="height:110px"></i></div></section><section class="campus" aria-hidden="true"><i class="skel" style="width:120px;height:16px;margin-bottom:16px"></i><div class="grid"><i class="skel" style="height:110px"></i><i class="skel" style="height:110px"></i></div></section></div></div>
   <p class="error" id="err" role="alert"></p>
 </main>
 <script src="/common.js"></script>
@@ -83,6 +83,8 @@
   const $ = (id) => document.getElementById(id);
   $('qIcon').replaceWith(icon('arrow-right'));
   $('brand').replaceWith(brandMark());
+  const locsReq = api('/api/locations'); // at the same time as /api/me
+  locsReq.catch(() => {});
   const me = await api('/api/me');
   $('who').textContent = me.name || me.email;
   $('out').onclick = async () => { await api('/api/auth/logout', {}); location.href = '/login'; };
@@ -118,7 +120,7 @@
   $('modeKiosk').onclick = () => setMode('kiosk');
   $('modeTv').onclick = () => setMode('tv');
 
-  const locs = await api('/api/locations');
+  const locs = await locsReq;
   const byCampus = {};
   locs.forEach((l) => (byCampus[l.campus] = byCampus[l.campus] || []).push(l));
   $('campuses').replaceChildren(...Object.entries(byCampus).map(([campus, list]) => el('section', { class: 'campus' },
