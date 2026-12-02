@@ -28,6 +28,7 @@
   <p>Signed in with the wrong Google account? Sign out and sign in with the right one.</p>
   <button type="button" id="blockedOut">Sign out</button>
 </div></main>
+<script>var BOOT = <?!= boot ?>;</script>
 <script>
 // The shell: holds the Apps Script connection and shows one page at a time in the frame below.
 // Pages are the same files as the Node version; a small shim in each one sends its
@@ -35,7 +36,14 @@
 (function () {
   var frame = document.getElementById('page');
   var loading = document.getElementById('loading');
-  var cache = {};
+  var boot = window.BOOT || {};
+  var cache = boot.pages || {}; // every page's HTML, sent with the first load
+  // Answers that rarely change, kept for as long as this tab is open: who's signed in and the
+  // location list. Cleared whenever something that changes them is saved.
+  var remembered = {};
+  var view = function () { try { return localStorage.getItem('viewAs') || ''; } catch (e) { return ''; } };
+  if (boot.me && boot.me.status === 200) remembered['GET /api/me|'] = boot.me;
+  if (boot.me && boot.me.body && boot.me.body.notListed) setTimeout(function () { showBlocked(boot.me.body.notListed); });
   var KEYS = { kiosk: 'walkin.kiosk', tv: 'walkin.tv' };
 
   function store(k, v) {
@@ -131,7 +139,12 @@
     var body = opts.body ? JSON.parse(opts.body) : undefined;
     var headers = opts.headers || {};
     var ctx = { kiosk: tokens.kiosk, tv: tokens.tv, viewAs: headers['X-View-As'] || '' };
-    return run('apiCall', [method, String(path), body, ctx]).then(function (res) {
+    var key = method + ' ' + path + '|' + (ctx.viewAs || '') + (tokens.kiosk ? '|k' : '') + (tokens.tv ? '|t' : '');
+    var keep = method === 'GET' && (path === '/api/me' || path === '/api/locations');
+    if (method !== 'GET' && /^\/api\/(kiosk|tv)\/(setup|unlink)|^\/api\/admin\//.test(path)) remembered = {};
+    var answer = keep && remembered[key] ? Promise.resolve(remembered[key]) : run('apiCall', [method, String(path), body, ctx]);
+    return answer.then(function (res) {
+      if (keep && res.status === 200) remembered[key] = res;
       if (res.device) {
         tokens[res.device.slot] = res.device.token || '';
         store(res.device.slot, res.device.token);

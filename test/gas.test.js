@@ -202,3 +202,31 @@ test('roles: consultants, supervisors, and an admin viewing as either', () => {
   assert.equal(g.api('GET', '/api/reports', null, { viewAs: 'supervisor' }).status, 200);
   assert.equal(g.as(CONSULTANT).api('GET', '/api/admin', null, { viewAs: 'admin' }).status, 403);
 });
+
+test('speed: the queue is served from the shared cache, and changes show up right away', () => {
+  const { g, checkIn } = fresh();
+  checkIn({ netid: 'abc123', issue_type: 'Canvas' });
+  let reads = 0;
+  for (const sh of Object.values(g.book.sheets)) {
+    const orig = sh.getRange;
+    sh.getRange = (...a) => { reads++; return orig(...a); };
+  }
+  g.as(CONSULTANT).api('GET', '/api/walkins?view=open');
+  reads = 0;
+  assert.equal(g.as(ADMIN).api('GET', '/api/walkins?view=open').body[0].status, 'waiting');
+  assert.equal(reads, 0, 'a second screen polling the queue reads nothing from the Sheet');
+  g.as(CONSULTANT).api('POST', '/api/walkins/1/claim', {});
+  assert.equal(g.as(ADMIN).api('GET', '/api/walkins?view=open').body[0].status, 'claimed', 'no stale cache after a change');
+  // The first load brings every page and who's signed in.
+  const boot = JSON.parse(g.as(ADMIN).call('bootJson'));
+  assert.equal(Object.keys(boot.pages).length, 7);
+  assert.equal(boot.me.body.email, ADMIN);
+  assert.doesNotMatch(g.call('bootJson'), /<\/script/i, 'safe inside a script tag');
+});
+
+test('tabs grow past their first 1,000 rows', () => {
+  const { g, checkIn } = fresh();
+  g.book.sheets['Walk-ins'].maxRows = 3; // header + 2 rows, so the 3rd walk-in needs more room
+  for (let i = 0; i < 4; i++) assert.equal(checkIn({ netid: `abc${i + 1}`, issue_type: 'Canvas' }).status, 200);
+  assert.equal(g.api('GET', '/api/walkins?view=open').body.length, 4);
+});

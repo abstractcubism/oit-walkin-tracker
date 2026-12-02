@@ -21,13 +21,16 @@ function makeSheet(name) {
       for (let i = rows.length - 1; i >= 0; i--) if ((rows[i] || []).some((v) => v !== '' && v != null)) return i + 1;
       return 0;
     },
-    getMaxRows: () => Math.max(rows.length, 1000),
+    maxRows: 1000,
+    getMaxRows() { return Math.max(rows.length, sh.maxRows); },
+    insertRowsAfter(after, n) { sh.maxRows = Math.max(sh.maxRows, after + n); },
     getMaxColumns: () => 26,
     deleteColumns() {},
     setFrozenRows(n) { frozen = n; },
     protect() { protectedSheet = true; return protection; },
     getProtections() { return protectedSheet ? [protection] : []; },
     getRange(r, c, nr = 1, nc = 1) {
+      if (r - 1 + nr > sh.getMaxRows()) throw new Error('The coordinates of the range are outside the dimensions of the sheet.');
       const range = {
         getValues() {
           const out = [];
@@ -86,7 +89,18 @@ function createGas(opts = {}) {
       getEffectiveUser: () => ({ getEmail: () => 'owner@scarletmail.rutgers.edu' }),
     },
     LockService: { getScriptLock: () => ({ tryLock: () => true, waitLock() {}, releaseLock() {} }) },
-    CacheService: { getScriptCache: () => ({ get: (k) => (cache.has(k) ? cache.get(k) : null), put: (k, v) => cache.set(k, v) }) },
+    CacheService: {
+      getScriptCache: () => ({
+        get: (k) => (cache.has(k) ? cache.get(k) : null),
+        getAll: (ks) => Object.fromEntries(ks.filter((k) => cache.has(k)).map((k) => [k, cache.get(k)])),
+        put: (k, v) => {
+          if (String(v).length > 100000) throw new Error('Argument too large');
+          cache.set(k, String(v));
+        },
+        putAll: (o) => Object.entries(o).forEach(([k, v]) => cache.set(k, String(v))),
+        remove: (k) => cache.delete(k),
+      }),
+    },
     PropertiesService: {
       getScriptProperties: () => ({ getProperty: (k) => (k in props ? props[k] : null), getProperties: () => Object.assign({}, props) }),
     },

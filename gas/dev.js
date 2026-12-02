@@ -80,7 +80,8 @@ function start(port = PORT) {
       return;
     }
     if (url.pathname === '/') {
-      const shell = fs.readFileSync(path.join(dist, 'Shell.html'), 'utf8').replace('<script>', prelude + '<script>');
+      const boot = gas.as(email).call('bootJson');
+      const shell = fs.readFileSync(path.join(dist, 'Shell.html'), 'utf8').replace('<script>', prelude + '<script>').replace('<?!= boot ?>', () => boot);
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       return res.end(shell);
     }
