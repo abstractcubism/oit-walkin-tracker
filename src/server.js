@@ -2,7 +2,7 @@ const path = require('path');
 const express = require('express');
 const QRCode = require('qrcode');
 const config = require('./config');
-const { db, now, parseOptions, parseOptionHelp, isOtherOption, getSetting, setSetting } = require('./db');
+const { ROLES, db, now, parseOptions, parseOptionHelp, isOtherOption, getSetting, setSetting } = require('./db');
 const auth = require('./auth');
 const slack = require('./slack');
 const walkins = require('./walkins');
@@ -117,7 +117,7 @@ app.post('/api/auth/logout', (req, res) => {
 
 app.get('/api/me', auth.requireUser, (req, res) => {
   res.json({
-    email: req.user.email, name: req.user.name, role: req.user.role,
+    email: req.user.email, name: req.user.name, role: req.user.role, realRole: req.user.realRole,
     device: req.device ? { location: req.device.location_name } : null,
     display: req.display ? { location: req.display.location_name } : null,
     servicenowUrl: config.servicenowUrl,
@@ -363,10 +363,15 @@ app.get('/api/walkins/:id', auth.requireUser, (req, res) => {
 
 // One endpoint for every state change. The rules live in walkins.js, shared with Slack.
 app.post('/api/walkins/:id/:action', auth.requireUser, (req, res) => {
-  const result = walkins.act(req.params.id, req.params.action, req.user.email, req.body);
+  const result = walkins.act(req.params.id, req.params.action, req.user.email, req.body, 'dashboard', req.user.role);
   if (result.error) return bad(res, result.error, result.code);
   slack.changed(req.params.id);
   res.json({ ...walkins.get(req.params.id), activity: activity.list(req.params.id) });
+});
+
+// People a supervisor can assign a walk-in to.
+app.get('/api/consultants', auth.requireSupervisor, (req, res) => {
+  res.json(db.prepare('SELECT email, name, role FROM users WHERE active = 1 ORDER BY COALESCE(name, email)').all());
 });
 
 // ---------- Reports ----------
@@ -384,7 +389,7 @@ function reportLocation(req) {
   return Number.isInteger(id) && id > 0 ? id : null;
 }
 
-app.get('/api/reports', auth.requireUser, (req, res) => {
+app.get('/api/reports', auth.requireSupervisor, (req, res) => {
   const [from, to] = range(req);
   const loc = reportLocation(req);
   const params = loc ? [from, to, loc] : [from, to];
@@ -413,7 +418,7 @@ const csvCell = (v) => {
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 
-app.get('/api/reports/export.csv', auth.requireUser, (req, res) => {
+app.get('/api/reports/export.csv', auth.requireSupervisor, (req, res) => {
   const [from, to] = range(req);
   const loc = reportLocation(req);
   const rows = loc
@@ -460,7 +465,7 @@ app.post('/api/admin/consent', auth.requireAdmin, (req, res) => {
 
 app.post('/api/admin/users', auth.requireAdmin, (req, res) => {
   const email = clean(req.body.email, 200).toLowerCase();
-  const role = req.body.role === 'admin' ? 'admin' : 'consultant';
+  const role = ROLES.includes(req.body.role) ? req.body.role : 'consultant';
   if (!EMAIL_RE.test(email)) return bad(res, 'Enter a valid email.');
   if (!config.allowedDomains.includes(email.split('@')[1])) return bad(res, `Email must end in ${config.allowedDomains.map((d) => '@' + d).join(' or ')}.`);
   const active = req.body.active === false ? 0 : 1;

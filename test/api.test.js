@@ -38,10 +38,10 @@ test.after(() => { server.close(); fakeSlack.close(); });
 // Tiny cookie-keeping client.
 function client() {
   const jar = {};
-  return async (method, p, body) => {
+  return async (method, p, body, extra = {}) => {
     const r = await fetch(base + p, {
       method, redirect: 'manual',
-      headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), Cookie: Object.entries(jar).map(([k, v]) => `${k}=${v}`).join('; ') },
+      headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), Cookie: Object.entries(jar).map(([k, v]) => `${k}=${v}`).join('; '), ...extra },
       body: body ? JSON.stringify(body) : undefined,
     });
     for (const c of r.headers.getSetCookie()) {
@@ -127,22 +127,24 @@ test('full walk-in flow', async () => {
 
   // Walk-in 2 left.
   assert.equal((await alice('POST', `/api/walkins/${w2}/left`, {})).body.status, 'left');
-  assert.equal((await alice('POST', `/api/walkins/${w2}/reopen`, {})).body.status, 'waiting');
+  assert.equal((await alice('POST', `/api/walkins/${w2}/reopen`, {})).status, 403, 'only supervisors reopen');
+  assert.equal((await admin('POST', `/api/walkins/${w2}/reopen`, {})).body.status, 'waiting');
 
   // Queue and reports.
   const open = (await alice('GET', '/api/walkins?view=open')).body;
   assert.deepEqual(open.map((w) => w.id), [w2]);
-  const rep = (await alice('GET', '/api/reports')).body;
+  assert.equal((await alice('GET', '/api/reports')).status, 403, 'reports are for supervisors');
+  const rep = (await admin('GET', '/api/reports')).body;
   assert.equal(rep.totals.total, 2);
   assert.equal(rep.totals.resolved, 1);
-  const csv = await alice('GET', '/api/reports/export.csv');
+  const csv = await admin('GET', '/api/reports/export.csv');
   assert.match(csv.body, /INC0012345/);
   // Reports narrow to one location; "all" (or nothing) covers every location.
   const other = locs.find((l) => l.id !== arc.id);
-  assert.equal((await alice('GET', `/api/reports?location=${arc.id}`)).body.totals.total, 2);
-  assert.equal((await alice('GET', `/api/reports?location=${other.id}`)).body.totals.total, 0);
-  assert.equal((await alice('GET', '/api/reports?location=all')).body.totals.total, 2);
-  assert.doesNotMatch((await alice('GET', `/api/reports/export.csv?location=${other.id}`)).body, /INC0012345/);
+  assert.equal((await admin('GET', `/api/reports?location=${arc.id}`)).body.totals.total, 2);
+  assert.equal((await admin('GET', `/api/reports?location=${other.id}`)).body.totals.total, 0);
+  assert.equal((await admin('GET', '/api/reports?location=all')).body.totals.total, 2);
+  assert.doesNotMatch((await admin('GET', `/api/reports/export.csv?location=${other.id}`)).body, /INC0012345/);
 
   // Writes must be JSON (CSRF guard).
   const form = await fetch(`${base}/api/walkins/${w2}/claim`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'x=1' });
@@ -196,7 +198,7 @@ test('activity log: who opened and changed a walk-in', async () => {
   const { db } = require('../src/db');
   const admin = client();
   await admin('POST', '/api/auth/dev', { email: 'boss@oit.rutgers.edu' });
-  await admin('POST', '/api/admin/users', { email: 'carol3@scarletmail.rutgers.edu', name: 'Carol' });
+  await admin('POST', '/api/admin/users', { email: 'carol3@scarletmail.rutgers.edu', name: 'Carol', role: 'supervisor' });
   const carol = client();
   await carol('POST', '/api/auth/dev', { email: 'carol3@scarletmail.rutgers.edu' });
   const ipad = client();
@@ -465,4 +467,49 @@ test('permission form: signed in DocuSign on a phone', async () => {
   const csv = (await staff('GET', '/api/reports/export.csv')).body;
   assert.match(csv, /consent,consent_at,consent_by/);
   assert.doesNotMatch(csv, /consent_name/);
+});
+
+test('roles: consultants, supervisors, and an admin viewing as either', async () => {
+  const admin = client();
+  await admin('POST', '/api/auth/dev', { email: 'boss@oit.rutgers.edu' });
+  await admin('POST', '/api/admin/users', { email: 'dan4@scarletmail.rutgers.edu', name: 'Dan' });
+  await admin('POST', '/api/admin/users', { email: 'eve5@scarletmail.rutgers.edu', name: 'Eve' });
+  await admin('POST', '/api/admin/users', { email: 'sam6@scarletmail.rutgers.edu', name: 'Sam', role: 'supervisor' });
+  const [dan, eve, sam] = [client(), client(), client()];
+  await dan('POST', '/api/auth/dev', { email: 'dan4@scarletmail.rutgers.edu' });
+  await eve('POST', '/api/auth/dev', { email: 'eve5@scarletmail.rutgers.edu' });
+  await sam('POST', '/api/auth/dev', { email: 'sam6@scarletmail.rutgers.edu' });
+  const ipad = client();
+  await ipad('POST', '/api/auth/dev', { email: 'boss@oit.rutgers.edu' });
+  await ipad('POST', '/api/kiosk/setup', { location_id: 1 });
+  const id = (await ipad('POST', '/api/kiosk/walkins', { netid: 'role123', issue_type: 'Canvas' })).body.id;
+
+  // Consultants: no reports, can't assign, can't touch someone else's claim.
+  assert.equal((await dan('GET', '/api/reports')).status, 403);
+  assert.equal((await dan('GET', '/api/consultants')).status, 403);
+  assert.equal((await dan('POST', `/api/walkins/${id}/assign`, { email: 'eve5@scarletmail.rutgers.edu' })).status, 403);
+  assert.equal((await dan('POST', `/api/walkins/${id}/claim`, {})).status, 200);
+  const blocked = await eve('POST', `/api/walkins/${id}/update`, { ticket: 'INC0012345' });
+  assert.equal(blocked.status, 403);
+  assert.match(blocked.body.error, /Dan has this one/);
+  assert.equal((await eve('POST', `/api/walkins/${id}/unclaim`, {})).status, 403);
+
+  // Supervisors: reports, and can hand it to someone else or act on it.
+  assert.equal((await sam('GET', '/api/reports')).status, 200);
+  assert.equal((await sam('GET', '/api/admin')).status, 403, 'not the Admin page');
+  assert.ok((await sam('GET', '/api/consultants')).body.some((u) => u.email === 'eve5@scarletmail.rutgers.edu'));
+  assert.equal((await sam('POST', `/api/walkins/${id}/assign`, { email: 'nobody@scarletmail.rutgers.edu' })).status, 400);
+  const moved = (await sam('POST', `/api/walkins/${id}/assign`, { email: 'eve5@scarletmail.rutgers.edu' })).body;
+  assert.equal(moved.claimed_by, 'eve5@scarletmail.rutgers.edu');
+  assert.equal(moved.activity.at(-1).text, 'Assigned it to Eve');
+  assert.equal((await eve('POST', `/api/walkins/${id}/update`, { ticket: 'INC0012345' })).status, 200);
+
+  // An admin viewing as a consultant gets a consultant's access; others can't use the header to go up.
+  const asConsultant = (m, p, b) => admin(m, p, b, { 'X-View-As': 'consultant' });
+  const me = (await asConsultant('GET', '/api/me')).body;
+  assert.deepEqual([me.role, me.realRole], ['consultant', 'admin']);
+  assert.equal((await asConsultant('GET', '/api/admin')).status, 403);
+  assert.equal((await asConsultant('GET', '/api/reports')).status, 403);
+  assert.equal((await admin('GET', '/api/reports', undefined, { 'X-View-As': 'supervisor' })).status, 200);
+  assert.equal((await dan('GET', '/api/admin', undefined, { 'X-View-As': 'admin' })).status, 403);
 });

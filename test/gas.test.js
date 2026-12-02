@@ -48,7 +48,9 @@ test('builds every page with the shim and no leftover server paths', () => {
 test('only signed-in people on the consultant list get in', () => {
   const { g } = fresh();
   assert.equal(g.as('').api('GET', '/api/me').status, 401);
-  assert.equal(g.as('student@scarletmail.rutgers.edu').api('GET', '/api/me').status, 403);
+  const stranger = g.as('student@scarletmail.rutgers.edu').api('GET', '/api/me');
+  assert.equal(stranger.status, 403);
+  assert.equal(stranger.body.notListed, 'student@scarletmail.rutgers.edu', 'shell shows which account to add');
   assert.equal(g.as(CONSULTANT).api('GET', '/api/me').body.name, 'Alex Consultant');
   assert.equal(g.as(CONSULTANT).api('GET', '/api/admin').status, 403);
   assert.equal(g.as(ADMIN).api('GET', '/api/admin').status, 200);
@@ -136,7 +138,7 @@ test('Slack: dashboard changes update the post; strangers and fakes are turned a
 
   // Someone else in Slack can't take or change a claimed walk-in.
   press(g, [{ action_id: 'ticket', block_id: 'ticket-1-x', value: 'INC0012345' }]);
-  assert.match(notes(g).pop(), /theirs/);
+  assert.match(notes(g).pop(), /has this one/);
   // Not on the consultant list.
   press(g, [{ action_id: 'claim', value: '1' }], 'U2');
   assert.match(notes(g).pop(), /isn't linked/);
@@ -169,4 +171,34 @@ test('retention erases personal details from old closed walk-ins', () => {
   assert.equal(row[4], '');
   assert.equal(row[8], '');
   assert.ok(row[24]);
+});
+
+test('roles: consultants, supervisors, and an admin viewing as either', () => {
+  const { g, checkIn } = fresh();
+  g.as(ADMIN).api('POST', '/api/admin/users', { email: 'eve5@scarletmail.rutgers.edu', name: 'Eve' });
+  g.api('POST', '/api/admin/users', { email: 'sam6@scarletmail.rutgers.edu', name: 'Sam', role: 'supervisor' });
+  checkIn({ netid: 'role123', issue_type: 'Canvas' });
+
+  g.as(CONSULTANT);
+  assert.equal(g.api('GET', '/api/reports').status, 403);
+  assert.equal(g.api('GET', '/api/consultants').status, 403);
+  assert.equal(g.api('POST', '/api/walkins/1/assign', { email: 'eve5@scarletmail.rutgers.edu' }).status, 403);
+  assert.equal(g.api('POST', '/api/walkins/1/claim', {}).status, 200);
+  const blocked = g.as('eve5@scarletmail.rutgers.edu').api('POST', '/api/walkins/1/update', { ticket: 'INC0012345' });
+  assert.equal(blocked.status, 403);
+  assert.match(blocked.body.error, /Alex Consultant has this one/);
+
+  g.as('sam6@scarletmail.rutgers.edu');
+  assert.equal(g.api('GET', '/api/reports').status, 200);
+  assert.equal(g.api('GET', '/api/admin').status, 403);
+  const moved = g.api('POST', '/api/walkins/1/assign', { email: 'eve5@scarletmail.rutgers.edu' }).body;
+  assert.equal(moved.claimed_by, 'eve5@scarletmail.rutgers.edu');
+  assert.equal(moved.activity.at(-1).text, 'Assigned it to Eve');
+
+  g.as(ADMIN);
+  const me = g.api('GET', '/api/me', null, { viewAs: 'consultant' }).body;
+  assert.deepEqual([me.role, me.realRole], ['consultant', 'admin']);
+  assert.equal(g.api('GET', '/api/admin', null, { viewAs: 'consultant' }).status, 403);
+  assert.equal(g.api('GET', '/api/reports', null, { viewAs: 'supervisor' }).status, 200);
+  assert.equal(g.as(CONSULTANT).api('GET', '/api/admin', null, { viewAs: 'admin' }).status, 403);
 });

@@ -58,6 +58,7 @@ function describeEvent(e) {
     case 'viewed': return 'Opened this walk-in';
     case 'claimed': return 'Claimed it';
     case 'released': return 'Released the claim';
+    case 'assigned': return `Assigned it to ${userName(e.detail)}`;
     case 'ticket': {
       const parts = String(e.detail || '').split('>');
       if (!parts[0]) return `Added ticket ${parts[1]}`;
@@ -83,14 +84,30 @@ function activityFor(walkinId) {
   }));
 }
 
+// ---------- Roles ----------
+// consultant < supervisor < admin. Supervisors can do everything except the Admin page.
+const ROLES = ['consultant', 'supervisor', 'admin'];
+const isSupervisorRole = (role) => role === 'supervisor' || role === 'admin';
+
+// What a consultant may not do: change a walk-in someone else has claimed, assign one, or
+// reopen a closed one. Returns an error message, or null if allowed.
+function notAllowed(action, w, me, role) {
+  if (isSupervisorRole(role)) return null;
+  if (action === 'assign' || action === 'reopen') return 'Only a supervisor can do that.';
+  if (action !== 'claim' && w.status === 'claimed' && w.claimed_by !== me) return `${userName(w.claimed_by)} has this one. Ask them or a supervisor.`;
+  return null;
+}
+
 // ---------- Changes ----------
 // Apply one action as consultant `me` (their email). Call inside Db.locked.
 // Returns {} on success or { code, error }.
-function actOn(id, action, me, body, via) {
+function actOn(id, action, me, body, via, role) {
   body = body || {};
   via = via || 'dashboard';
   const w = findWalkin(id);
   if (!w) return { code: 404, error: 'Walk-in not found.' };
+  const no = notAllowed(action, w, me, role || 'consultant');
+  if (no) return { code: 403, error: no };
   const log = (what, detail) => recordEvent(w.id, what, { actor: me, via, detail });
   const now = nowIso();
   switch (action) {
@@ -102,6 +119,16 @@ function actOn(id, action, me, body, via) {
       Db.update('walkins', w, { status: 'claimed', claimed_by: me, claimed_at: now });
       log('claimed');
       return {};
+    case 'assign': {
+      // A supervisor hands a walk-in to someone on the consultant list (or takes it over).
+      if (['waiting', 'claimed'].indexOf(w.status) < 0) return { code: 409, error: 'This walk-in is already closed.' };
+      const to = cleanStr(body.email, 200).toLowerCase();
+      if (!Db.find('users', (u) => u.email === to && u.active)) return { code: 400, error: 'Pick someone on the consultant list.' };
+      if (w.status === 'claimed' && w.claimed_by === to) return {};
+      Db.update('walkins', w, { status: 'claimed', claimed_by: to, claimed_at: now });
+      log('assigned', to);
+      return {};
+    }
     case 'unclaim':
       if (w.status !== 'claimed') return { code: 409, error: 'This walk-in is not claimed.' };
       Db.update('walkins', w, { status: 'waiting', claimed_by: null, claimed_at: null });

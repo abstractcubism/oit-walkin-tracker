@@ -226,7 +226,7 @@ async function onSubmit(payload) {
   const me = await consultantFor(payload.user.id);
   if (!me) return errors(NOT_LINKED);
   const ticket = view.state?.values?.ticket?.value?.value || '';
-  const r = walkins.claimWithTicket(id, me.email, ticket);
+  const r = walkins.claimWithTicket(id, me.email, ticket, me.role);
   changed(id);
   if (r.error) return errors(r.error);
   return undefined;
