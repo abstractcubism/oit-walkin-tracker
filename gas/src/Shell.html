@@ -37,7 +37,11 @@
   var frame = document.getElementById('page');
   var loading = document.getElementById('loading');
   var boot = window.BOOT || {};
-  var cache = boot.pages || {}; // every page's HTML, sent with the first load
+  var shared = boot.shared || {};
+  // Every page's HTML, sent with the first load, with the parts they all share put back in.
+  var withShared = function (h) { return h.replace(/<!--SHARED:(\w+)-->/g, function (m, k) { return shared[k] != null ? shared[k] : m; }); };
+  var cache = {};
+  Object.keys(boot.pages || {}).forEach(function (n) { cache[n] = withShared(boot.pages[n]); });
   // Answers that rarely change, kept for as long as this tab is open: who's signed in and the
   // location list. Cleared whenever something that changes them is saved.
   var remembered = {};

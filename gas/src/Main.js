@@ -8,6 +8,10 @@
 //  doPost  Slack button presses and the ticket box. Only used through the Slack link deployment.
 
 const PAGES = ['setup', 'kiosk', 'tv', 'dashboard', 'walkin', 'reports', 'admin'];
+// Parts every page shares, sent once (see gas/build.js); pages hold <!--SHARED:name--> markers.
+const SHARED = ['css', 'common', 'icons'];
+const pageFile = (f) => HtmlService.createHtmlOutputFromFile(f).getContent();
+const withShared = (html) => html.replace(/<!--SHARED:(\w+)-->/g, (m, k) => (SHARED.indexOf(k) >= 0 ? pageFile('shared_' + k) : m));
 
 function doGet(e) {
   const email = String(Session.getActiveUser().getEmail() || '');
@@ -30,9 +34,13 @@ function doGet(e) {
 function bootJson() {
   const t0 = Date.now();
   const pages = {};
-  PAGES.forEach((n) => { pages[n] = page(n); });
+  PAGES.forEach((n) => { pages[n] = pageFile('page_' + n); });
+  const shared = {};
+  SHARED.forEach((k) => { shared[k] = pageFile('shared_' + k); });
   console.log('doGet ' + (Date.now() - t0) + ' ms');
-  return JSON.stringify({ pages }).replace(/</g, '\\u003c');
+  // Only "</" and "<!--" could end or confuse the script tag; escaping just those (not every "<")
+  // keeps the page small.
+  return JSON.stringify({ pages, shared }).replace(/<\//g, '<\\/').replace(/<!--/g, '<\\u0021--');
 }
 
 // Asked for once, right after the page shows: who is signed in, the locations, and the last day
@@ -61,7 +69,7 @@ function bootData(tokens) {
 // One page's HTML. Only the known pages, so nothing else in the project can be read this way.
 function page(name) {
   if (PAGES.indexOf(name) < 0) throw new Error('No such page.');
-  return HtmlService.createHtmlOutputFromFile('page_' + name).getContent();
+  return withShared(pageFile('page_' + name));
 }
 
 // method: GET or POST, path: '/api/...', body: JSON-able, tokens: { kiosk, tv } stored in this browser.

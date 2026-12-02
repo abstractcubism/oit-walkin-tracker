@@ -40,9 +40,10 @@ test('builds every page with the shim and no leftover server paths', () => {
   const fs = require('node:fs');
   for (const f of fs.readdirSync(dist).filter((x) => x.startsWith('page_'))) {
     const html = fs.readFileSync(`${dist}/${f}`, 'utf8');
-    assert.match(html, /window\.APP = \{/, f);
+    assert.match(html, /<!--SHARED:common-->/, f);
     assert.doesNotMatch(html, /src="\/(common|icons)\.js"|href="\/app\.css"/, f);
   }
+  assert.match(fs.readFileSync(`${dist}/shared_common.html`, 'utf8'), /window\.APP = \{/, 'the shim is in the shared part');
 });
 
 test('only signed-in people on the consultant list get in', () => {
@@ -54,8 +55,9 @@ test('only signed-in people on the consultant list get in', () => {
   assert.equal(g.as(CONSULTANT).api('GET', '/api/me').body.name, 'Alex Consultant');
   assert.equal(g.as(CONSULTANT).api('GET', '/api/admin').status, 403);
   assert.equal(g.as(ADMIN).api('GET', '/api/admin').status, 200);
-  // The page HTML is only handed out for known pages.
+  // The page HTML is only handed out for known pages, with the shared parts put back.
   assert.throws(() => g.call('page', '../Main'));
+  assert.match(g.call('page', 'dashboard'), /window\.APP = \{/);
 });
 
 test('kiosk check-in, claim race, ticket and resolve', () => {

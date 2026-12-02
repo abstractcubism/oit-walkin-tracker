@@ -48,12 +48,51 @@ const id = Number(location.pathname.split('/').pop());
 let me;
 let people = []; // who a supervisor can assign to
 
-async function act(action, body = {}) {
-  try {
-    const w = await api(`/api/walkins/${id}/${action}`, body);
-    render(w);
+let cur = null; // the walk-in as last drawn
+
+// What the server will most likely answer, so the page changes the moment a button is pressed.
+// The server's real answer replaces it; if the server says no, the page goes back and says why.
+function predict(w, action, body) {
+  const now = new Date().toISOString();
+  const myName = me.name || me.email;
+  const n = Object.assign({}, w);
+  switch (action) {
+    case 'claim': return Object.assign(n, { status: 'claimed', claimed_by: me.email, claimed_by_name: myName, claimed_at: now });
+    case 'assign': {
+      const p = people.find((x) => x.email === body.email);
+      return Object.assign(n, { status: 'claimed', claimed_by: body.email, claimed_by_name: (p && p.name) || body.email, claimed_at: now });
+    }
+    case 'unclaim': return Object.assign(n, { status: 'waiting', claimed_by: null, claimed_by_name: null, claimed_at: null });
+    case 'resolve': return Object.assign(n, { status: 'resolved', closed_at: now, closed_by: me.email, closed_by_name: myName,
+      claimed_by: w.claimed_by || me.email, claimed_by_name: w.claimed_by_name || myName, claimed_at: w.claimed_at || now });
+    case 'left': return Object.assign(n, { status: 'left', close_reason: body.reason === 'self_solved' ? 'self_solved' : null, closed_at: now, closed_by: me.email, closed_by_name: myName });
+    case 'reopen': return Object.assign(n, { status: w.claimed_by ? 'claimed' : 'waiting', closed_at: null, closed_by: null, close_reason: null });
+    case 'consent': return Object.assign(n, { consent: 'confirmed', consent_at: now, consent_by: me.email });
+    case 'update':
+      if ('ticket' in body) n.ticket = String(body.ticket || '').trim().toUpperCase() || null;
+      if ('notes' in body) n.notes = String(body.notes || '').trim() || null;
+      return n;
+    default: return null;
+  }
+}
+
+// Someone typing in a box keeps what they typed: a late answer from the server is kept for the
+// next redraw instead of redrawing under them.
+const typing = () => { const a = document.activeElement; return !!a && a.closest && !!a.closest('#app') && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName); };
+
+// quiet: a step of a bigger change whose result is already on screen (no guess, no redraw).
+async function act(action, body = {}, quiet = false) {
+  const guess = !quiet && cur && predict(cur, action, body);
+  if (guess) {
+    render(guess);
     // The button that was pressed is gone after a redraw; move focus to the heading, which now
     // shows the new status, instead of dropping it to the top of the page (WCAG 2.4.3).
+    if (!document.activeElement || document.activeElement === document.body) document.getElementById('wh').focus();
+  }
+  try {
+    const w = await api(`/api/walkins/${id}/${action}`, body);
+    if (quiet) return w;
+    if (!guess || !typing()) render(w); else cur = w;
     if (!document.activeElement || document.activeElement === document.body) document.getElementById('wh').focus();
     return true;
   } catch (e) {
@@ -120,6 +159,7 @@ function menuButton(label, items) {
 const heading = (w) => w.ticket || w.netid || w.name || `Walk-in ${w.id}`;
 
 function render(w) {
+  cur = w;
   document.title = `${heading(w)} · OIT Walk-ins`;
   const open = w.status === 'waiting' || w.status === 'claimed';
   const mine = w.claimed_by === me.email;
@@ -158,7 +198,17 @@ function render(w) {
   const actions = [];
   if (more.length) actions.push(menuButton('More actions', more));
   if (w.status === 'waiting') actions.push(el('button', { class: 'primary', onclick: () => act('claim') }, 'Claim'));
-  if (w.status === 'claimed' && canEdit) actions.push(el('button', { class: 'primary', onclick: async () => { if (await saveTicket()) act('resolve'); } }, 'Resolve'));
+  if (w.status === 'claimed' && canEdit) actions.push(el('button', { class: 'primary', onclick: async () => {
+    // Shows as resolved at once; saves the ticket (if it changed) and then resolves.
+    const t = ticket.value;
+    const changed = (t.trim().toUpperCase() || null) !== (w.ticket || null);
+    const before = cur;
+    render(predict(changed ? predict(before, 'update', { ticket: t }) : before, 'resolve', {}));
+    document.getElementById('wh').focus();
+    if (changed && !(await act('update', { ticket: t }, true))) return;
+    const done = await act('resolve', {}, true);
+    if (done) load(Promise.resolve(done));
+  } }, 'Resolve'));
   if (!open && sup) actions.push(el('button', { onclick: () => act('reopen') }, 'Reopen'));
 
   document.getElementById('app').replaceChildren(...[
@@ -190,7 +240,7 @@ function render(w) {
         el('div', { style: 'margin-top:16px' },
           el('label', { for: 'notes' }, 'Notes'), notes,
           canEdit ? el('button', { style: 'margin-top:8px', onclick: async () => { if (await act('update', { notes: notes.value })) toast('Notes saved'); } }, 'Save notes') : null))),
-    activityLog(w)].filter(Boolean));
+    w.activity ? activityLog(w) : el('section', { class: 'card log' }, el('h2', {}, 'Activity'), el('div', { class: 'skel-lines', role: 'status' }, el('span', { class: 'sr-only' }, 'Loading'), [1, 2, 3].map(() => el('i', { class: 'skel', 'aria-hidden': 'true' }))))].filter(Boolean));
 }
 
 // Who opened or changed this walk-in, oldest first. Times on another day than the check-in show the date too.
@@ -218,15 +268,38 @@ function consentCell(w, open) {
 }
 
 async function load(first) {
-  try { render(await (first || api(`/api/walkins/${id}`))); } catch (e) {
+  try {
+    const w = await (first || api(`/api/walkins/${id}`));
+    if (!typing()) return render(w);
+    // Don't redraw under someone typing; catch up once they leave the box.
+    cur = w;
+    const app = document.getElementById('app');
+    const later = () => setTimeout(() => { if (typing()) return; app.removeEventListener('focusout', later); if (cur === w) render(w); });
+    app.addEventListener('focusout', later);
+  } catch (e) {
     document.getElementById('app').replaceChildren(el('p', { class: 'card' }, e.message));
   }
 }
 
 (async () => {
   me = await staffNav('/dashboard');
+  // The queue left its copy of this walk-in, so it shows at once; the server's full copy (with
+  // the activity log) replaces it when it arrives.
+  // Claim on the queue opens this page at once and claims from here.
+  let claimNow = false;
+  try {
+    claimNow = sessionStorage.getItem('walkin.claim') === String(id);
+    sessionStorage.removeItem('walkin.claim');
+    const peek = JSON.parse(sessionStorage.getItem('walkin.peek') || 'null');
+    if (peek && peek.id === id) {
+      const w = Object.assign({}, peek, { activity: null });
+      render(claimNow ? predict(w, 'claim', {}) : w);
+    }
+  } catch {}
   // Ask for the walk-in and the people list at the same time.
-  const first = api(`/api/walkins/${id}`);
+  const first = claimNow
+    ? api(`/api/walkins/${id}/claim`, {}).catch((e) => { toast(e.message); return api(`/api/walkins/${id}`); })
+    : api(`/api/walkins/${id}`);
   first.catch(() => {}); // load() reports it
   if (isSupervisor(me.role)) { try { people = await api('/api/consultants'); } catch { people = []; } }
   load(first);

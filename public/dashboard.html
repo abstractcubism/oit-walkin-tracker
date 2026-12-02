@@ -93,11 +93,19 @@ function beep() {
   } catch {}
 }
 
+// Opening or claiming a walk-in leaves the queue's copy for the walk-in page, so it shows at once.
+const peek = (w) => { try { sessionStorage.setItem('walkin.peek', JSON.stringify(w)); } catch {} };
 async function act(w, action) {
+  if (action === 'claim') {
+    // The walk-in page opens straight away and does the claim (and says so if someone beat you to it).
+    peek(w);
+    try { sessionStorage.setItem('walkin.claim', String(w.id)); } catch {}
+    location.href = `/w/${w.id}`;
+    return;
+  }
   try {
     await api(`/api/walkins/${w.id}/${action}`, {});
-    if (action === 'claim') location.href = `/w/${w.id}`;
-    else refresh();
+    refresh();
   } catch (e) { toast(e.message); refresh(); }
 }
 
@@ -120,7 +128,7 @@ function openItem(w) {
       w.status === 'waiting'
         ? el('button', { class: 'primary', 'data-focus': 'claim' + w.id, 'aria-label': `Claim ${who(w)}`, onclick: () => act(w, 'claim') }, 'Claim')
         : w.claimed_by === me.email ? null : el('span', { class: 'claimed-by' }, 'Claimed by ' + (w.claimed_by_name || w.claimed_by).split(/[ @]/)[0]),
-      el('a', { class: 'btn', 'data-focus': 'open' + w.id, 'aria-label': `Open ${who(w)}`, href: `/w/${w.id}` }, 'Open')));
+      el('a', { class: 'btn', 'data-focus': 'open' + w.id, 'aria-label': `Open ${who(w)}`, href: `/w/${w.id}`, onclick: () => peek(w) }, 'Open')));
 }
 
 // Permission form status, so nobody touches a device before it's signed.
@@ -131,7 +139,7 @@ function formTag(w) {
 }
 
 function doneItem(w) {
-  return el('a', { class: 'done-row', 'data-focus': 'done' + w.id, href: `/w/${w.id}` },
+  return el('a', { class: 'done-row', 'data-focus': 'done' + w.id, href: `/w/${w.id}`, onclick: () => peek(w) },
     el('div', {}, fmtTime(w.created_at)),
     el('div', { class: 'who' }, who(w)),
     el('div', { class: 'issue' }, allTab() ? `${w.location} · ` : '', w.issue_type || 'Something else'),

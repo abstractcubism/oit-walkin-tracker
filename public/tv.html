@@ -304,10 +304,11 @@ async function refresh() {
   try {
     const midnight = new Date(); midnight.setHours(0, 0, 0, 0);
     const r = await fetch('/api/tv/queue?since=' + encodeURIComponent(midnight.toISOString()), { cache: 'no-store' });
-    if (r.status === 401) { $('unlinked').classList.remove('hidden'); return; }
+    if (r.status === 401) { try { localStorage.removeItem(TV_KEY); } catch {} $('unlinked').classList.remove('hidden'); return; }
     if (!r.ok) throw new Error(r.status);
     $('unlinked').classList.add('hidden');
     lastQ = await r.json();
+    try { localStorage.setItem(TV_KEY, JSON.stringify({ at: Date.now(), q: lastQ })); } catch {}
     render(lastQ);
     fails = 0;
   } catch {
@@ -316,6 +317,13 @@ async function refresh() {
   // Keep showing the last good queue through short blips; flag it after ~15 seconds.
   $('offline').classList.toggle('hidden', fails < 3);
 }
+// After a reload, show the queue this screen last saw (if it's from the last few minutes) while
+// the first answer comes in.
+const TV_KEY = 'walkin.tvQueue';
+try {
+  const saved = JSON.parse(localStorage.getItem(TV_KEY) || 'null');
+  if (saved && Date.now() - saved.at < 5 * 60e3) { lastQ = saved.q; render(lastQ); }
+} catch {}
 refresh();
 setInterval(refresh, REFRESH_MS);
 // Reload every few hours so the screen picks up app updates without anyone touching it.

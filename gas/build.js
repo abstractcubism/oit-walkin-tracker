@@ -72,15 +72,25 @@ function build() {
   common = adaptJs(signOutToGoogle(common, 'common.js'));
   const icons = read(path.join(pub, 'icons.js'));
 
+  // The stylesheet, common.js (with the logo) and icons are the same in every page, so they're
+  // kept once (shared_*.html) and pages hold a marker; the shell (and page() in Main.js) puts
+  // them back. That keeps the first load about a third of the size.
+  const shared = {
+    css: `<style>\n${css}\n</style>`,
+    common: `${SHIM}\n<script>\n${scriptSafe(common)}\n</script>`,
+    icons: `<script>\n${scriptSafe(icons)}\n</script>`,
+  };
+  for (const [k, v] of Object.entries(shared)) fs.writeFileSync(path.join(out, `shared_${k}.html`), v);
+
   for (const [name, file] of Object.entries(PAGES)) {
     let html = read(path.join(pub, file));
     if (name === 'setup') html = signOutToGoogle(html, file);
-    html = html.replace('<link rel="stylesheet" href="/app.css">', () => `<style>\n${css}\n</style>`);
-    html = html.replace('<script src="/common.js"></script>', () => `${SHIM}\n<script>\n${scriptSafe(common)}\n</script>`);
-    html = html.replace('<script src="/icons.js"></script>', () => `<script>\n${scriptSafe(icons)}\n</script>`);
+    html = html.replace('<link rel="stylesheet" href="/app.css">', '<!--SHARED:css-->');
+    html = html.replace('<script src="/common.js"></script>', '<!--SHARED:common-->');
+    html = html.replace('<script src="/icons.js"></script>', '<!--SHARED:icons-->');
     if (/(src|href)="\/(app\.css|common\.js|icons\.js)"/.test(html)) throw new Error(`${file}: asset not inlined`);
     // Adapt the page's own inline scripts (the ones without a src).
-    html = html.replace(/<script>([\s\S]*?)<\/script>/g, (m, js) => (js.includes('window.APP = {') ? m : `<script>${adaptJs(js)}</script>`));
+    html = html.replace(/<script>([\s\S]*?)<\/script>/g, (m, js) => `<script>${adaptJs(js)}</script>`);
     fs.writeFileSync(path.join(out, `page_${name}.html`), html);
   }
 
@@ -92,4 +102,4 @@ function build() {
 }
 
 if (require.main === module) console.log(`Built ${build()}`);
-module.exports = { build, adaptJs, PAGES };
+module.exports = { build, adaptJs, PAGES, SHARED: ['css', 'common', 'icons'] };
