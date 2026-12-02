@@ -11,7 +11,7 @@ db.exec(`
 CREATE TABLE IF NOT EXISTS users (
   email       TEXT PRIMARY KEY,
   name        TEXT,
-  role        TEXT NOT NULL DEFAULT 'consultant' CHECK (role IN ('consultant','admin')),
+  role        TEXT NOT NULL DEFAULT 'consultant' CHECK (role IN ('consultant','supervisor','admin')),
   active      INTEGER NOT NULL DEFAULT 1,
   created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
@@ -207,6 +207,27 @@ const parseOptionHelp = (s, options) => {
 // A sub-choice named "Other" needs them to type what it is (e.g. which software).
 const isOtherOption = (o) => /^other$/i.test(String(o || '').trim());
 
+// Supervisor role (Dec 2026): everything except the Admin page. Older databases only allowed
+// consultant/admin, so the users table is rebuilt once with the wider rule.
+if (!db.prepare("SELECT 1 FROM meta WHERE key = 'role_supervisor'").get()) {
+  const sql = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'").get().sql;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    if (!sql.includes("'supervisor'")) {
+      db.exec('ALTER TABLE users RENAME TO users_old');
+      db.exec(sql.replace("CHECK (role IN ('consultant','admin'))", "CHECK (role IN ('consultant','supervisor','admin'))").replace(/^CREATE TABLE "?users_old"?/, 'CREATE TABLE users').replace(/^CREATE TABLE users_old/, 'CREATE TABLE users'));
+      db.exec('INSERT INTO users SELECT * FROM users_old');
+      db.exec('DROP TABLE users_old');
+    }
+    db.prepare("INSERT INTO meta (key, value) VALUES ('role_supervisor', '1')").run();
+    db.exec('COMMIT');
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+}
+
+// Roles, lowest to highest. Supervisors can do everything except the Admin page.
+const ROLES = ['consultant', 'supervisor', 'admin'];
+const isSupervisor = (role) => role === 'supervisor' || role === 'admin';
+
 const now = () => new Date().toISOString();
 
 // Run fn inside a transaction. Nested calls join the outer transaction.
@@ -227,4 +248,4 @@ function tx(fn) {
   }
 }
 
-module.exports = { db, now, tx, parseOptions, parseOptionHelp, isOtherOption, getSetting, setSetting };
+module.exports = { ROLES, isSupervisor, db, now, tx, parseOptions, parseOptionHelp, isOtherOption, getSetting, setSetting };

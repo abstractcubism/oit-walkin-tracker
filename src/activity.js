@@ -47,6 +47,10 @@ function describe(e) {
     case 'viewed': return 'Opened this walk-in';
     case 'claimed': return 'Claimed it';
     case 'released': return 'Released the claim';
+    case 'assigned': {
+      const u = db.prepare('SELECT name FROM users WHERE email = ?').get(e.detail);
+      return `Assigned it to ${(u && u.name) || e.detail}`;
+    }
     case 'ticket': {
       const [from, to] = String(e.detail || '').split('>');
       if (!from) return `Added ticket ${to}`;

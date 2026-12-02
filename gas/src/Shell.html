@@ -129,7 +129,9 @@
     opts = opts || {};
     var method = (opts.method || 'GET').toUpperCase();
     var body = opts.body ? JSON.parse(opts.body) : undefined;
-    return run('apiCall', [method, String(path), body, tokens]).then(function (res) {
+    var headers = opts.headers || {};
+    var ctx = { kiosk: tokens.kiosk, tv: tokens.tv, viewAs: headers['X-View-As'] || '' };
+    return run('apiCall', [method, String(path), body, ctx]).then(function (res) {
       if (res.device) {
         tokens[res.device.slot] = res.device.token || '';
         store(res.device.slot, res.device.token);

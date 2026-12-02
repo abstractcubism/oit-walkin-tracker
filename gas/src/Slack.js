@@ -206,12 +206,13 @@ function slackInteraction(payload) {
   const r = Db.locked(() => {
     const w = findWalkin(id);
     if (!w) return { error: 'That walk-in no longer exists.' };
-    if (action.action_id === 'claim') return actOn(id, 'claim', me.email, {}, 'slack');
-    if (w.status === 'claimed' && w.claimed_by !== me.email) return { error: `Only ${userName(w.claimed_by)} can change this one. It's theirs.` };
-    if (action.action_id === 'ticket') return actOn(id, 'update', me.email, { ticket: action.value || '' }, 'slack');
+    if (action.action_id === 'claim') return actOn(id, 'claim', me.email, {}, 'slack', me.role);
+    const no = notAllowed('update', w, me.email, me.role);
+    if (no) return { error: no };
+    if (action.action_id === 'ticket') return actOn(id, 'update', me.email, { ticket: action.value || '' }, 'slack', me.role);
     if (action.action_id === 'resolve') {
       if (!w.ticket && appConfig().requireTicket) return { error: 'Type the ServiceNow ticket in the box and press Enter first.' };
-      return actOn(id, 'resolve', me.email, {}, 'slack');
+      return actOn(id, 'resolve', me.email, {}, 'slack', me.role);
     }
     return {};
   });

@@ -1,7 +1,14 @@
 // Small helpers shared by every page. No framework, no build step.
 
+// Admins can look at the app as a consultant or supervisor would ("View as" in the menu).
+// Saved in this browser only; the server only lets an admin lower their own access this way.
+const viewAs = () => { try { return localStorage.getItem('viewAs') || ''; } catch { return ''; } };
+const isSupervisor = (role) => role === 'supervisor' || role === 'admin';
+const ROLE_NAMES = { consultant: 'Consultant', supervisor: 'Supervisor', admin: 'Admin' };
+
 async function api(path, body) {
-  const opts = body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+  const headers = viewAs() ? { 'X-View-As': viewAs() } : {};
+  const opts = body === undefined ? { headers } : { method: 'POST', headers: Object.assign(headers, { 'Content-Type': 'application/json' }), body: JSON.stringify(body) };
   const r = await fetch(path, opts);
   if (r.status === 401 && !location.pathname.startsWith('/kiosk') && !location.pathname.startsWith('/tv')) {
     location.href = '/login?next=' + encodeURIComponent(location.pathname + location.search);
@@ -100,8 +107,20 @@ function servicenowLink(base, ticket) {
 // Top navigation for staff pages: skip link, Rutgers R, page links, who is signed in.
 async function staffNav(active) {
   const me = await api('/api/me');
-  const links = [['/dashboard', 'Queue'], ['/reports', 'Reports'], ['/setup', 'Setup']];
+  const links = [['/dashboard', 'Queue']];
+  if (isSupervisor(me.role)) links.push(['/reports', 'Reports']);
+  links.push(['/setup', 'Setup']);
   if (me.role === 'admin') links.push(['/admin', 'Admin']);
+  // Admins only: switch what the app shows, to check what consultants and supervisors see.
+  let switcher = null;
+  if (me.realRole === 'admin') {
+    const sel = el('select', { 'aria-label': 'View the app as', class: me.role === 'admin' ? 'view-as' : 'view-as on', onchange: () => {
+      try { if (sel.value === 'admin') localStorage.removeItem('viewAs'); else localStorage.setItem('viewAs', sel.value); } catch {}
+      location.href = '/dashboard';
+    } }, Object.entries(ROLE_NAMES).map(([v, t]) => el('option', { value: v }, 'View as ' + t)));
+    sel.value = me.role;
+    switcher = sel;
+  }
   const display = me.name || me.email.split('@')[0];
   const initials = display.split(/[\s.]+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('');
   const main = document.querySelector('main');
@@ -111,6 +130,7 @@ async function staffNav(active) {
     el('nav', { class: 'topbar', 'aria-label': 'Main' },
       el('span', { class: 'brand' }, brandMark()),
       links.map(([href, label]) => el('a', { href, class: 'nav', 'aria-current': href === active ? 'page' : null }, label)),
+      switcher,
       el('span', { class: 'me', title: me.email }, el('span', { class: 'avatar', 'aria-hidden': 'true' }, initials), el('span', { class: 'hide-sm' }, display)),
       el('button', { onclick: async () => { await api('/api/auth/logout', {}); location.href = '/login'; } }, 'Sign out')));
   document.body.prepend(header);

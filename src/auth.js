@@ -1,7 +1,7 @@
 const crypto = require('crypto');
 const { OAuth2Client } = require('google-auth-library');
 const config = require('./config');
-const { db, now } = require('./db');
+const { db, now, isSupervisor } = require('./db');
 
 const googleClient = new OAuth2Client(config.google.clientId);
 const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
@@ -126,6 +126,13 @@ function loadIdentity(req, res, next) {
   }
   const linked = (token, kind) => db.prepare(`SELECT d.*, l.name AS location_name FROM devices d JOIN locations l ON l.id = d.location_id
                                               WHERE d.token_hash = ? AND d.kind = ? AND d.revoked_at IS NULL`).get(sha256(token), kind) || null;
+  // "View as" (admins only): try the app as a consultant or supervisor would see it. Only lowers
+  // what this request may do; the real role is kept in realRole.
+  const viewAs = String(req.get('x-view-as') || '').toLowerCase();
+  if (req.user) {
+    req.user.realRole = req.user.role;
+    if (req.user.role === 'admin' && (viewAs === 'consultant' || viewAs === 'supervisor')) req.user.role = viewAs;
+  }
   if (c.kiosk) req.device = linked(c.kiosk, 'kiosk');
   // A TV screen has its own cookie and token kind, so it can read the queue but never submit walk-ins.
   if (c.tv) req.display = linked(c.tv, 'display');
@@ -146,6 +153,12 @@ function requireAdmin(req, res, next) {
   res.status(403).json({ error: 'Admins only.' });
 }
 
+function requireSupervisor(req, res, next) {
+  if (req.user && isSupervisor(req.user.role)) return next();
+  if (wantsHtml(req)) return req.user ? next() : res.redirect('/login?next=' + encodeURIComponent(req.originalUrl)); // the page explains
+  res.status(403).json({ error: 'Supervisors only.' });
+}
+
 function requireDevice(req, res, next) {
   if (req.device) return next();
   if (wantsHtml(req)) return res.redirect('/setup');
@@ -160,5 +173,5 @@ function requireDisplay(req, res, next) {
 
 module.exports = {
   sha256, newToken, setCookie, authorize, providerFor, verifyGoogle, microsoftStart, microsoftFinish, safeNext, startSession, endSession,
-  loadIdentity, requireUser, requireAdmin, requireDevice, requireDisplay,
+  loadIdentity, requireUser, requireSupervisor, requireAdmin, requireDevice, requireDisplay,
 };

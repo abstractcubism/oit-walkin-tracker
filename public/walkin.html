@@ -46,6 +46,7 @@
 <script>
 const id = Number(location.pathname.split('/').pop());
 let me;
+let people = []; // who a supervisor can assign to
 
 async function act(action, body = {}) {
   try {
@@ -122,9 +123,26 @@ function render(w) {
   document.title = `${heading(w)} · OIT Walk-ins`;
   const open = w.status === 'waiting' || w.status === 'claimed';
   const mine = w.claimed_by === me.email;
+  // Consultants can only change walk-ins that are waiting or theirs; supervisors and admins can change any.
+  const sup = isSupervisor(me.role);
+  const canEdit = sup || !(w.status === 'claimed' && !mine);
 
-  const ticket = el('input', { id: 'ticket', value: w.ticket || '', placeholder: 'INC0012345', autocomplete: 'off' });
-  const notes = el('textarea', { id: 'notes', rows: 4, placeholder: 'Internal notes (optional)' }, w.notes || '');
+  const ticket = el('input', { id: 'ticket', value: w.ticket || '', placeholder: 'INC0012345', autocomplete: 'off', readonly: !canEdit });
+  const notes = el('textarea', { id: 'notes', rows: 4, placeholder: 'Internal notes (optional)', readonly: !canEdit }, w.notes || '');
+  // Supervisors: hand the walk-in to someone (or take it over).
+  let assign = null;
+  if (sup && open) {
+    const pick = el('select', { id: 'assignTo' }, el('option', { value: '' }, 'Pick someone'),
+      people.map((p) => el('option', { value: p.email }, p.name || p.email)));
+    pick.value = w.status === 'claimed' ? w.claimed_by : '';
+    assign = el('form', { class: 'assign', style: 'margin-bottom:16px', onsubmit: async (e) => {
+      e.preventDefault();
+      if (!pick.value) return toast('Pick someone to assign it to.');
+      if (await act('assign', { email: pick.value })) toast('Assigned');
+    } },
+    el('label', { for: 'assignTo' }, w.status === 'claimed' ? 'Assigned to' : 'Assign to'),
+    el('div', { class: 'row' }, pick, el('button', { type: 'submit' }, 'Assign')));
+  }
   const saveTicket = async () => {
     if ((ticket.value.trim().toUpperCase() || null) === (w.ticket || null)) return true;
     const ok = await act('update', { ticket: ticket.value });
@@ -134,20 +152,21 @@ function render(w) {
 
   // The main step (Claim, Resolve or Reopen) sits on the far right; everything else is in "More actions".
   const more = [];
-  if (w.status === 'claimed') more.push([mine ? 'Release' : 'Release claim', () => act('unclaim')]);
-  if (open) more.push(['Left / no-show', () => { if (confirm('Mark this walk-in as left without being helped?')) act('left'); }]);
-  if (open) more.push(['Fixed it themselves', () => act('left', { reason: 'self_solved' }), 'They sorted it out on their own, e.g. with the self-help link']);
+  if (w.status === 'claimed' && canEdit) more.push([mine ? 'Release' : 'Release claim', () => act('unclaim')]);
+  if (open && canEdit) more.push(['Left / no-show', () => { if (confirm('Mark this walk-in as left without being helped?')) act('left'); }]);
+  if (open && canEdit) more.push(['Fixed it themselves', () => act('left', { reason: 'self_solved' }), 'They sorted it out on their own, e.g. with the self-help link']);
   const actions = [];
   if (more.length) actions.push(menuButton('More actions', more));
   if (w.status === 'waiting') actions.push(el('button', { class: 'primary', onclick: () => act('claim') }, 'Claim'));
-  if (w.status === 'claimed') actions.push(el('button', { class: 'primary', onclick: async () => { if (await saveTicket()) act('resolve'); } }, 'Resolve'));
-  if (!open) actions.push(el('button', { onclick: () => act('reopen') }, 'Reopen'));
+  if (w.status === 'claimed' && canEdit) actions.push(el('button', { class: 'primary', onclick: async () => { if (await saveTicket()) act('resolve'); } }, 'Resolve'));
+  if (!open && sup) actions.push(el('button', { onclick: () => act('reopen') }, 'Reopen'));
 
   document.getElementById('app').replaceChildren(...[
     el('div', { class: 'page-h' },
       el('h1', { class: 'row', id: 'wh', tabindex: '-1' }, w.ticket || w.netid ? el('span', { class: 'id' }, heading(w)) : heading(w), chip(w.status)),
       el('div', { class: 'row' }, actions)),
-    w.status === 'claimed' && !mine ? el('p', { class: 'card notice', role: 'note' }, `Claimed by ${w.claimed_by_name || w.claimed_by}.`) : null,
+    w.status === 'claimed' && !mine ? el('p', { class: 'card notice', role: 'note' }, `Claimed by ${w.claimed_by_name || w.claimed_by}.`,
+      canEdit ? null : ' Only they or a supervisor can change it.') : null,
     el('div', { class: 'grid' },
       el('div', { class: 'card' },
         el('dl', {},
@@ -158,18 +177,19 @@ function render(w) {
           el('dt', {}, 'Issue'), el('dd', {}, w.issue_type || el('span', { class: 'muted' }, 'Not picked')),
           el('dt', {}, 'Description'), el('dd', { style: 'white-space:pre-wrap' }, w.description || el('span', { class: 'muted' }, 'None')),
           el('dt', {}, 'Location'), el('dd', {}, w.location),
-          me.consentOn || w.consent ? [el('dt', {}, 'Permission form'), el('dd', {}, consentCell(w, open))] : null,
+          me.consentOn || w.consent ? [el('dt', {}, 'Permission form'), el('dd', {}, consentCell(w, open && canEdit))] : null,
           el('dt', {}, 'Arrived'), el('dd', {}, fmtDateTime(w.created_at)),
           w.claimed_at ? [el('dt', {}, 'Claimed'), el('dd', {}, `${fmtTime(w.claimed_at)} by ${w.claimed_by_name || w.claimed_by} (waited ${minutesSince(w.created_at, w.claimed_at)} min)`)] : null,
           w.closed_at ? [el('dt', {}, closedLabel(w)), el('dd', {}, `${fmtTime(w.closed_at)} ${w.closed_by ? 'by ' + (w.closed_by_name || w.closed_by) : 'on the iPad'}`)] : null)),
       el('div', { class: 'card' },
+        assign,
         el('form', { class: 'ticket', onsubmit: (e) => { e.preventDefault(); saveTicket(); } },
           el('label', { for: 'ticket' }, 'ServiceNow ticket'),
-          el('div', { class: 'row' }, el('span', { class: 'with-copy' }, ticket, w.ticket ? copyBtn(w.ticket, 'ticket number') : null), el('button', { type: 'submit' }, 'Save ticket')),
+          el('div', { class: 'row' }, el('span', { class: 'with-copy' }, ticket, w.ticket ? copyBtn(w.ticket, 'ticket number') : null), canEdit ? el('button', { type: 'submit' }, 'Save ticket') : null),
           w.ticket ? el('a', { class: 'sn', href: servicenowLink(me.servicenowUrl, w.ticket), target: '_blank', rel: 'noopener' }, `Open ${w.ticket} in ServiceNow`, el('span', { 'aria-hidden': 'true' }, ' ↗'), el('span', { class: 'sr-only' }, ' (opens in a new tab)')) : null),
         el('div', { style: 'margin-top:16px' },
           el('label', { for: 'notes' }, 'Notes'), notes,
-          el('button', { style: 'margin-top:8px', onclick: async () => { if (await act('update', { notes: notes.value })) toast('Notes saved'); } }, 'Save notes')))),
+          canEdit ? el('button', { style: 'margin-top:8px', onclick: async () => { if (await act('update', { notes: notes.value })) toast('Notes saved'); } }, 'Save notes') : null))),
     activityLog(w)].filter(Boolean));
 }
 
@@ -205,6 +225,7 @@ async function load() {
 
 (async () => {
   me = await staffNav('/dashboard');
+  if (isSupervisor(me.role)) { try { people = await api('/api/consultants'); } catch { people = []; } }
   load();
 })();
 </script>

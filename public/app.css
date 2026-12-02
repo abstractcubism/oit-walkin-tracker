@@ -74,6 +74,9 @@ h3, h2.h3 { font-size: 1.05rem; }
 .topbar a.nav { color: var(--ink); text-decoration: none; font-weight: 500; padding: 0 12px; min-height: 44px; display: inline-flex; align-items: center; border-bottom: 3px solid transparent; }
 .topbar a.nav:hover { color: var(--black); border-bottom-color: var(--gray); }
 .topbar a.nav[aria-current="page"] { font-weight: 700; color: var(--black); border-bottom-color: var(--black); }
+.topbar .view-as { margin-left: 8px; font-size: .85rem; min-height: 36px; padding: 4px 8px; width: auto; }
+/* Viewing as someone else: a red outline so it's hard to forget. */
+.topbar .view-as.on { border: 2px solid var(--scarlet); font-weight: 600; }
 .topbar .me { display: flex; align-items: center; gap: 8px; margin: 0 6px 0 12px; font-size: .9rem; }
 .topbar .avatar { width: 32px; height: 32px; border-radius: 50%; background: var(--light-gray); color: var(--black); display: grid; place-items: center; font-weight: 700; font-size: .85rem; }
 

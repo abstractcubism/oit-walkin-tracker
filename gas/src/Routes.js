@@ -58,6 +58,12 @@ function callerContext(tokens) {
       });
     }
     if (user && !user.active) user = null;
+    // "View as" (admins only): see the app as a consultant or supervisor would. Only lowers access.
+    if (user) {
+      const viewAs = String((tokens && tokens.viewAs) || '').toLowerCase();
+      user = Object.assign({}, user, { realRole: user.role });
+      if (user.role === 'admin' && (viewAs === 'consultant' || viewAs === 'supervisor')) user.role = viewAs;
+    }
   }
   const device = (kind) => {
     const t = tokens && tokens[kind === 'kiosk' ? 'kiosk' : 'tv'];
@@ -95,12 +101,13 @@ function routeApi(method, path, body, ctx) {
     r.body.notListed = ctx.email;
     return r;
   };
+  const needSup = () => needUser() || (isSupervisorRole(ctx.user.role) ? null : bad('Supervisors only.', 403));
   const needAdmin = () => needUser() || (ctx.user.role === 'admin' ? null : bad('Admins only.', 403));
   const needDevice = () => (ctx.device ? null : bad('This iPad is not set up.', 401));
   const needDisplay = () => (ctx.display ? null : bad('This screen is not linked.', 401));
   const R = ROUTES[route] || ROUTES[route.replace(/\/[^/:]+$/, '/:action')];
   if (!R) return bad('Not found.', 404);
-  const guard = { user: needUser, admin: needAdmin, device: needDevice, display: needDisplay, none: () => null }[R[0]]();
+  const guard = { user: needUser, sup: needSup, admin: needAdmin, device: needDevice, display: needDisplay, none: () => null }[R[0]]();
   if (guard) return guard;
   return R[1]({ body, q, id: idParam, ctx, action: seg[seg.length - 1] });
 }
@@ -109,7 +116,7 @@ const ROUTES = {
   'POST auth/logout': ['none', () => ok()],
 
   'GET me': ['user', ({ ctx }) => ok({
-    email: ctx.user.email, name: ctx.user.name, role: ctx.user.role,
+    email: ctx.user.email, name: ctx.user.name, role: ctx.user.role, realRole: ctx.user.realRole,
     device: ctx.device ? { location: ctx.device.location_name } : null,
     display: ctx.display ? { location: ctx.display.location_name } : null,
     servicenowUrl: appConfig().servicenowUrl,
@@ -262,14 +269,18 @@ const ROUTES = {
   }],
 
   'POST walkins/:id/:action': ['user', ({ id, action, body, ctx }) => {
-    const r = Db.locked(() => actOn(id, action, ctx.user.email, body, 'dashboard'));
+    const r = Db.locked(() => actOn(id, action, ctx.user.email, body, 'dashboard', ctx.user.role));
     if (r.error) return bad(r.error, r.code);
     slackRefresh(id);
     return ok(Object.assign(decorate(findWalkin(id)), { activity: activityFor(id) }));
   }],
 
   // ---------- Reports ----------
-  'GET reports': ['user', ({ q }) => {
+  'GET consultants': ['sup', () => ok(Db.read('users').filter((u) => u.active)
+    .map((u) => ({ email: u.email, name: u.name, role: u.role }))
+    .sort((a, b) => String(a.name || a.email).localeCompare(String(b.name || b.email))))],
+
+  'GET reports': ['sup', ({ q }) => {
     const sel = reportRows(q);
     const rows = sel.rows;
     const avg = (pairs) => {
@@ -301,7 +312,7 @@ const ROUTES = {
     });
   }],
 
-  'GET reports/export.csv': ['user', ({ q }) => {
+  'GET reports/export.csv': ['sup', ({ q }) => {
     const sel = reportRows(q);
     const cols = ['id', 'created_at', 'location', 'netid', 'name', 'email', 'issue_type', 'description', 'status',
       'claimed_by', 'claimed_at', 'ticket', 'closed_at', 'closed_by', 'close_reason', 'notes', 'consent', 'consent_at', 'consent_by'];
@@ -350,7 +361,7 @@ const ROUTES = {
 
   'POST admin/users': ['admin', ({ body, ctx }) => {
     const email = cleanStr(body.email, 200).toLowerCase();
-    const role = body.role === 'admin' ? 'admin' : 'consultant';
+    const role = ROLES.indexOf(body.role) >= 0 ? body.role : 'consultant';
     if (!EMAIL_RE.test(email)) return bad('Enter a valid email.');
     const domains = appConfig().allowedDomains;
     if (domains.indexOf(email.split('@')[1]) < 0) return bad(`Email must end in ${domains.map((d) => '@' + d).join(' or ')}.`);

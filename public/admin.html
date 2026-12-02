@@ -24,7 +24,7 @@
     <form class="add row" id="addUser">
       <input id="uEmail" type="email" placeholder="netid@scarletmail.rutgers.edu" required style="flex:2;min-width:220px" aria-label="Email">
       <input id="uName" placeholder="Name (optional)" style="flex:1;min-width:140px" aria-label="Name">
-      <select id="uRole" aria-label="Role"><option value="consultant">Consultant</option><option value="admin">Admin</option></select>
+      <select id="uRole" aria-label="Role"><option value="consultant">Consultant</option><option value="supervisor">Supervisor</option><option value="admin">Admin</option></select>
       <button class="primary" type="submit">Add</button>
     </form>
   </div>
@@ -93,7 +93,7 @@ async function load() {
     const fixed = d.adminEmails.includes(u.email);
     const role = el('select', { 'aria-label': 'Role', disabled: fixed || u.email === me.email,
       onchange: () => post('/api/admin/users', { email: u.email, role: role.value, active: !!u.active }) },
-    el('option', { value: 'consultant' }, 'Consultant'), el('option', { value: 'admin' }, 'Admin'));
+    el('option', { value: 'consultant' }, 'Consultant'), el('option', { value: 'supervisor' }, 'Supervisor'), el('option', { value: 'admin' }, 'Admin'));
     role.value = u.role;
     return el('tr', { class: u.active ? null : 'off' },
       el('td', {}, u.email, fixed ? el('div', { class: 'small muted' }, 'admin via server settings') : null),

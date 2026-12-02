@@ -1,7 +1,7 @@
 // The rules for changing a walk-in, shared by the dashboard and the Slack Claim button,
 // so both behave exactly the same way.
 const config = require('./config');
-const { db, now, tx } = require('./db');
+const { db, now, tx, isSupervisor } = require('./db');
 const activity = require('./activity');
 
 const clean = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
@@ -23,14 +23,28 @@ const SELECT = `SELECT w.*, l.name AS location, cu.name AS claimed_by_name, xu.n
 const get = (id) => db.prepare(`${SELECT} WHERE w.id = ?`).get(Number(id));
 const nameOf = (email) => (email ? db.prepare('SELECT name FROM users WHERE email=?').get(email)?.name || email : null);
 
-// Apply one action as consultant `me` (their email). Returns {} on success or { code, error }.
-// `via` says where it came from (dashboard or slack), for the activity log.
-function act(id, action, me, body = {}, via = 'dashboard') {
+// What a consultant may not do (supervisors and admins can do everything): change a walk-in
+// someone else has claimed, assign one to someone, or reopen a closed one.
+// Returns an error message, or null if allowed.
+function notAllowed(action, w, me, role) {
+  if (isSupervisor(role)) return null;
+  if (action === 'assign' || action === 'reopen') return 'Only a supervisor can do that.';
+  if (action !== 'claim' && w.status === 'claimed' && w.claimed_by !== me) {
+    return `${nameOf(w.claimed_by)} has this one. Ask them or a supervisor.`;
+  }
+  return null;
+}
+
+// Apply one action as consultant `me` (their email), with their role. Returns {} on success or
+// { code, error }. `via` says where it came from (dashboard or slack), for the activity log.
+function act(id, action, me, body = {}, via = 'dashboard', role = 'consultant') {
   id = Number(id);
   const log = (what, detail) => activity.record(id, what, { actor: me, via, detail });
   return tx(() => {
     const w = db.prepare('SELECT * FROM walkins WHERE id = ?').get(id);
     if (!w) return { code: 404, error: 'Walk-in not found.' };
+    const no = notAllowed(action, w, me, role);
+    if (no) return { code: 403, error: no };
     switch (action) {
       case 'claim': {
         // Only succeeds if nobody else has it, so two consultants can't both claim.
@@ -40,6 +54,16 @@ function act(id, action, me, body = {}, via = 'dashboard') {
           return { code: 409, error: who && w.status === 'claimed' ? `Already claimed by ${who}.` : 'This walk-in is no longer waiting.' };
         }
         log('claimed');
+        return {};
+      }
+      case 'assign': {
+        // A supervisor hands a walk-in to someone on the consultant list (or takes it over).
+        if (!['waiting', 'claimed'].includes(w.status)) return { code: 409, error: 'This walk-in is already closed.' };
+        const to = clean(body.email, 200).toLowerCase();
+        if (!db.prepare('SELECT 1 FROM users WHERE email = ? AND active = 1').get(to)) return { code: 400, error: 'Pick someone on the consultant list.' };
+        if (w.status === 'claimed' && w.claimed_by === to) return {};
+        db.prepare("UPDATE walkins SET status='claimed', claimed_by=?, claimed_at=? WHERE id=?").run(to, now(), id);
+        log('assigned', to);
         return {};
       }
       case 'unclaim':
@@ -98,21 +122,21 @@ function act(id, action, me, body = {}, via = 'dashboard') {
 
 // Claim (if still waiting) and optionally set the ticket, in one step. Used by the Slack box.
 // The person who already holds the claim can use it again to change the ticket.
-function claimWithTicket(id, me, ticketInput) {
+function claimWithTicket(id, me, ticketInput, role = 'consultant') {
   const t = parseTicket(ticketInput);
   if (t === null) return { code: 400, error: TICKET_HELP, field: 'ticket' };
   return tx(() => {
     const w = db.prepare('SELECT * FROM walkins WHERE id = ?').get(Number(id));
     if (!w) return { code: 404, error: 'Walk-in not found.' };
-    if (w.status === 'claimed' && w.claimed_by !== me) return { code: 409, error: `Already claimed by ${nameOf(w.claimed_by)}.` };
+    if (w.status === 'claimed' && w.claimed_by !== me && !isSupervisor(role)) return { code: 409, error: `Already claimed by ${nameOf(w.claimed_by)}.` };
     if (!['waiting', 'claimed'].includes(w.status)) return { code: 409, error: 'This walk-in is already closed.' };
     if (w.status === 'waiting') {
       const r = act(id, 'claim', me, {}, 'slack');
       if (r.error) return r;
     }
-    if (t) return act(id, 'update', me, { ticket: t }, 'slack');
+    if (t) return act(id, 'update', me, { ticket: t }, 'slack', role);
     return {};
   });
 }
 
-module.exports = { SELECT, get, act, claimWithTicket, clean, parseTicket, nameOf, TICKET_HELP };
+module.exports = { SELECT, get, act, notAllowed, claimWithTicket, clean, parseTicket, nameOf, TICKET_HELP };

@@ -160,7 +160,11 @@ async function load() {
 }
 
 (async () => {
-  await staffNav('/reports');
+  const me = await staffNav('/reports');
+  if (!isSupervisor(me.role)) {
+    document.querySelector('main').replaceChildren(el('p', { class: 'card' }, 'Reports are for supervisors and admins.'));
+    return;
+  }
   const today = new Date();
   const weekAgo = new Date(); weekAgo.setDate(today.getDate() - 6);
   $('from').value = ymd(weekAgo);
