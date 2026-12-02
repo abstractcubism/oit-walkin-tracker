@@ -22,6 +22,7 @@ function start(port = PORT) {
 
   // Plays the part of google.script.run / history / url in the browser.
   const prelude = `<script>
+  window.WALKIN_DEV = true;
   window.google = { script: {
     run: (function make(ok, fail) {
       var o = { withSuccessHandler: function (f) { return make(f, fail); }, withFailureHandler: function (f) { return make(ok, f); } };
@@ -54,6 +55,14 @@ function start(port = PORT) {
       users[id] = String(url.searchParams.get('email') || ADMIN).toLowerCase();
       res.writeHead(302, { 'Set-Cookie': `devuser=${id}; Path=/`, Location: '/' });
       return res.end();
+    }
+    if (url.pathname === '/signed-out') {
+      // Stands in for Google's sign-out: pick who to sign in as next.
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end(`<!doctype html><meta name="viewport" content="width=device-width"><title>Signed out</title>
+        <body style="font:16px system-ui;margin:2em;background:#f4f1ec"><h1 style="font-size:22px">Signed out</h1>
+        <p>In the real app this signs out of Google. Here, pick who to sign in as:</p>
+        <form action="/as"><label>Email <input name="email" value="${ADMIN}" size="40"></label> <button>Sign in</button></form>`);
     }
     if (url.pathname === '/rpc' && req.method === 'POST') {
       let body = '';

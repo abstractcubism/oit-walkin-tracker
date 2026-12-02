@@ -100,7 +100,7 @@ function servicenowLink(base, ticket) {
 // Top navigation for staff pages: skip link, Rutgers R, page links, who is signed in.
 async function staffNav(active) {
   const me = await api('/api/me');
-  const links = [['/dashboard', 'Queue'], ['/reports', 'Reports']];
+  const links = [['/dashboard', 'Queue'], ['/reports', 'Reports'], ['/setup', 'Setup']];
   if (me.role === 'admin') links.push(['/admin', 'Admin']);
   const display = me.name || me.email.split('@')[0];
   const initials = display.split(/[\s.]+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('');

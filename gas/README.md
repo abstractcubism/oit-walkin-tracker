@@ -96,8 +96,8 @@ and pick *Version: New version*. Until then the links keep running the old code.
 
 ## Differences from the Node version
 
-- **Sign-in** is the Google account the browser is signed in to. There's no Sign out button; to
-  switch people, switch Google accounts.
+- **Sign-in** is the Google account the browser is signed in to. **Sign out** signs that browser
+  out of Google (all its Google accounts), so the next person signs in with their own.
 - **iPads and TVs** stay signed in to a Google account. The 3-second hold on the logo opens setup
   as that account, so keep Guided Access on. The check-in screen itself doesn't need the account
   to be on the consultant list. To use an iPad account that isn't on it: set the iPad up on your

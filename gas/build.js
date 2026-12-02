@@ -40,6 +40,7 @@ const SHIM = `<script>
     go: function (u) { H.go(String(u)); },
     reload: function () { H.reload(); },
     fetch: function (p, o) { return H.fetch(p, o); },
+    signOut: function () { H.signOut(); },
   };
   // Links inside the app change the page in place; links to other sites open a new tab.
   document.addEventListener('click', function (e) {
@@ -51,8 +52,14 @@ const SHIM = `<script>
     else if (/^https?:/i.test(href)) { a.target = '_blank'; a.rel = 'noopener'; }
   });
 })();
-</script>
-<style>#out { display: none !important; }</style>`;
+</script>`;
+
+// Sign out means signing out of Google here (the app has no sign-in of its own).
+const SIGN_OUT = "await api('/api/auth/logout', {}); location.href = '/login';";
+function signOutToGoogle(code, file) {
+  if (!code.includes(SIGN_OUT)) throw new Error(`${file}: Sign out code changed; update gas/build.js`);
+  return code.split(SIGN_OUT).join('APP.signOut();');
+}
 
 function build() {
   fs.rmSync(out, { recursive: true, force: true });
@@ -60,16 +67,14 @@ function build() {
 
   const css = read(path.join(pub, 'app.css'));
   const logo = 'data:image/svg+xml;base64,' + fs.readFileSync(path.join(pub, 'brand', 'rutgers-logo.svg')).toString('base64');
-  const signOut = "el('button', { onclick: async () => { await api('/api/auth/logout', {}); location.href = '/login'; } }, 'Sign out')";
   let common = read(path.join(pub, 'common.js'));
-  if (!common.includes(signOut)) throw new Error('common.js: Sign out button changed; update gas/build.js');
-  // Google handles sign-in, so there's no Sign out here (they'd sign out of Google instead).
-  common = common.replace(signOut, 'null').replace("const BRAND_SRC = '/brand/rutgers-logo.svg';", `const BRAND_SRC = '${logo}';`);
-  common = adaptJs(common);
+  common = common.replace("const BRAND_SRC = '/brand/rutgers-logo.svg';", `const BRAND_SRC = '${logo}';`);
+  common = adaptJs(signOutToGoogle(common, 'common.js'));
   const icons = read(path.join(pub, 'icons.js'));
 
   for (const [name, file] of Object.entries(PAGES)) {
     let html = read(path.join(pub, file));
+    if (name === 'setup') html = signOutToGoogle(html, file);
     html = html.replace('<link rel="stylesheet" href="/app.css">', () => `<style>\n${css}\n</style>`);
     html = html.replace('<script src="/common.js"></script>', () => `${SHIM}\n<script>\n${scriptSafe(common)}\n</script>`);
     html = html.replace('<script src="/icons.js"></script>', () => `<script>\n${scriptSafe(icons)}\n</script>`);

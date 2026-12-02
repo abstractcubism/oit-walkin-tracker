@@ -93,6 +93,11 @@
 
   host.go = function (url) { show(url, 'push'); };
   host.reload = function () { show(host.path + host.search, null); };
+  // Signs out of Google in this browser, so the next person signs in with their own account.
+  host.signOut = function () {
+    if (window.WALKIN_DEV) { window.top.location.href = '/signed-out'; return; }
+    window.open('https://accounts.google.com/Logout', '_top');
+  };
 
   // fetch() look-alike for the pages: same paths and bodies as the Node server's API.
   host.fetch = function (path, opts) {
