@@ -77,10 +77,11 @@ function setupApp() {
       if (!Db.find('users', (u) => u.email === email)) Db.insert('users', { email, role: 'admin', active: 1, created_at: nowIso() });
     });
   });
-  // Erase old personal details every night, and retry any Slack post that failed.
+  // Erase old personal details every night, retry any Slack post that failed, and keep the cache warm.
   const have = ScriptApp.getProjectTriggers().map((t) => t.getHandlerFunction());
   if (have.indexOf('nightly') < 0) ScriptApp.newTrigger('nightly').timeBased().everyDays(1).atHour(3).create();
   if (have.indexOf('slackRetry') < 0) ScriptApp.newTrigger('slackRetry').timeBased().everyMinutes(5).create();
+  if (have.indexOf('warm') < 0) ScriptApp.newTrigger('warm').timeBased().everyMinutes(5).create();
   return 'Set up. Deploy it as a web app next (see the README).';
 }
 

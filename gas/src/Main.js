@@ -25,15 +25,28 @@ function doGet(e) {
 }
 
 // Sent with the first load, so moving between pages needs no trip to the server: every page's
-// HTML, and who is signed in (for a browser that isn't an iPad or TV, which the shell checks).
-// Escaped so it can sit inside a <script> tag.
+// HTML, who is signed in (for a browser that isn't an iPad or TV, which the shell checks), and
+// for people on the list the locations and the last day of walk-ins, so the queue shows with no
+// further trip either. Escaped so it can sit inside a <script> tag.
 function bootJson() {
+  const t0 = Date.now();
   Db.resetCache();
   const pages = {};
   PAGES.forEach((n) => { pages[n] = page(n); });
   let me = null;
-  try { me = routeApi('GET', '/api/me', null, callerContext({})); } catch (err) { console.error(err); }
-  return JSON.stringify({ pages, me }).replace(/</g, '\\u003c');
+  let locations = null;
+  let walkins = null;
+  try {
+    const ctx = callerContext({});
+    me = routeApi('GET', '/api/me', null, ctx);
+    if (me.status === 200) {
+      locations = routeApi('GET', '/api/locations', null, ctx);
+      walkins = routeApi('GET', '/api/walkins', null, ctx); // newest day, plus anything still open
+      walkins.at = new Date().toISOString();
+    }
+  } catch (err) { console.error(err); }
+  console.log('doGet ' + (Date.now() - t0) + ' ms');
+  return JSON.stringify({ pages, me, locations, walkins }).replace(/</g, '\\u003c');
 }
 
 // One page's HTML. Only the known pages, so nothing else in the project can be read this way.
@@ -46,13 +59,25 @@ function page(name) {
 // Returns { status, body } (or { status, text, contentType, filename } for the CSV export),
 // plus { device: { slot, token } } when an iPad or TV was just linked or unlinked.
 function apiCall(method, path, body, tokens) {
+  const t0 = Date.now();
   Db.resetCache();
   try {
     return routeApi(String(method || 'GET').toUpperCase(), String(path), body, callerContext(tokens || {}));
   } catch (err) {
     console.error(err && err.stack ? err.stack : err);
     return { status: 500, body: { error: /busy/.test(String(err && err.message)) ? err.message : 'Something went wrong on the server.' } };
+  } finally {
+    // Shows in Apps Script's Executions page, to see which calls are slow.
+    console.log(method + ' ' + String(path).split('?')[0] + ' ' + (Date.now() - t0) + ' ms');
   }
+}
+
+// Every 5 minutes (a trigger made by setupApp): read the small tabs and the newest walk-ins into
+// the shared cache, so the first person after a quiet spell doesn't wait for the Sheet.
+function warm() {
+  Db.resetCache();
+  ['users', 'locations', 'issues', 'devices', 'settings'].forEach((n) => Db.read(n));
+  Db.read('walkins', RECENT_ROWS);
 }
 
 function doPost(e) {

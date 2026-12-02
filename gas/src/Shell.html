@@ -43,6 +43,24 @@
   var remembered = {};
   var view = function () { try { return localStorage.getItem('viewAs') || ''; } catch (e) { return ''; } };
   if (boot.me && boot.me.status === 200) remembered['GET /api/me|'] = boot.me;
+  if (boot.locations && boot.locations.status === 200) remembered['GET /api/locations|'] = boot.locations;
+  // The last day of walk-ins came with the page, so the queue's first load needs no server trip.
+  // Used once, and only while fresh; after that the queue asks the server as usual.
+  var early = boot.walkins && boot.walkins.status === 200 ? boot.walkins : null;
+  function fromEarly(path) {
+    var e = early;
+    early = null;
+    if (!e || Date.now() - Date.parse(e.at) > 60000) return null;
+    var q = new URLSearchParams(path.split('?')[1] || '');
+    if (q.get('view')) return null;
+    var since = q.get('since') ? new Date(q.get('since')).toISOString() : '';
+    var loc = q.get('location');
+    var rows = e.body.filter(function (w) {
+      return (!since || w.created_at >= since || w.status === 'waiting' || w.status === 'claimed') &&
+        (!loc || String(w.location_id) === loc);
+    });
+    return { status: 200, body: rows };
+  }
   if (boot.me && boot.me.body && boot.me.body.notListed) setTimeout(function () { showBlocked(boot.me.body.notListed); });
   var KEYS = { kiosk: 'walkin.kiosk', tv: 'walkin.tv' };
 
@@ -142,7 +160,9 @@
     var key = method + ' ' + path + '|' + (ctx.viewAs || '') + (tokens.kiosk ? '|k' : '') + (tokens.tv ? '|t' : '');
     var keep = method === 'GET' && (path === '/api/me' || path === '/api/locations');
     if (method !== 'GET' && /^\/api\/(kiosk|tv)\/(setup|unlink)|^\/api\/admin\//.test(path)) remembered = {};
-    var answer = keep && remembered[key] ? Promise.resolve(remembered[key]) : run('apiCall', [method, String(path), body, ctx]);
+    var quick = method === 'GET' && !ctx.viewAs && !tokens.kiosk && !tokens.tv && /^\/api\/walkins(\?|$)/.test(path) ? fromEarly(path) : null;
+    var answer = quick ? Promise.resolve(quick)
+      : keep && remembered[key] ? Promise.resolve(remembered[key]) : run('apiCall', [method, String(path), body, ctx]);
     return answer.then(function (res) {
       if (keep && res.status === 200) remembered[key] = res;
       if (res.device) {

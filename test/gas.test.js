@@ -221,6 +221,8 @@ test('speed: the queue is served from the shared cache, and changes show up righ
   const boot = JSON.parse(g.as(ADMIN).call('bootJson'));
   assert.equal(Object.keys(boot.pages).length, 7);
   assert.equal(boot.me.body.email, ADMIN);
+  assert.equal(boot.locations.status, 200, 'locations come with the page');
+  assert.ok(Array.isArray(boot.walkins.body), 'so does the last day of walk-ins');
   assert.doesNotMatch(g.call('bootJson'), /<\/script/i, 'safe inside a script tag');
 });
 
