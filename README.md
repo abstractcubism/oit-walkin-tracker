@@ -12,6 +12,10 @@ Check-in and queue for walk-ins at Rutgers OIT help desk and lab locations.
 
 There's also a **Reports** page (volume by location, issue, hour and day, average wait, CSV export) and an **Admin** page (consultant list, locations, issue buttons, linked iPads).
 
+## Apps Script version (test)
+
+`gas/` holds a version that runs on Google Apps Script with a Google Sheet as the database, so no server is needed. It reuses these same pages. See [gas/README.md](gas/README.md) to try it locally (`npm run gas:dev`) or set it up in Google.
+
 ## Stack
 
 Node.js 22.13+ and Express, with SQLite through Node's built-in `node:sqlite` (one file, no database server). The pages are plain HTML and JS, so there's no build step. The only dependencies are `express` and `google-auth-library`. Icons are [Lucide](https://lucide.dev) (ISC license), inlined in `public/icons.js`. The IBM Plex font loads from Google Fonts, and the pages fall back to system fonts if it can't be reached.

@@ -4,3 +4,5 @@ data/
 *.db
 *.db-*
 secrets/
+gas/dist/
+.clasp.json
