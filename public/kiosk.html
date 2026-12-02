@@ -524,9 +524,25 @@ $('stillBtn').onclick = () => { hideStill(); poke(); };
 
 const showOff = () => { $('formView').classList.add('hidden'); $('offView').classList.remove('hidden'); };
 
+// The buttons, links and form text are kept in this iPad, so the form shows at once and never
+// waits for the server; the server's copy replaces it when it arrives (unless someone is typing).
+const INFO_KEY = 'walkin.kioskInfo';
+let shownInfo = '';
 async function load() {
+  if (!shownInfo) {
+    try { const s = localStorage.getItem(INFO_KEY); if (s) { useInfo(JSON.parse(s)); shownInfo = s; } } catch {}
+  }
   try {
     const info = await api('/api/kiosk/info');
+    const s = JSON.stringify(info);
+    try { localStorage.setItem(INFO_KEY, s); } catch {}
+    if (s !== shownInfo && !(shownInfo && isBusy())) { useInfo(info); shownInfo = s; }
+  } catch (e) {
+    if (e.status === 401) { try { localStorage.removeItem(INFO_KEY); } catch {} showOff(); }
+  }
+}
+
+function useInfo(info) {
     minDesc = info.minDescription || 10;
     consent = info.consent || null;
     // Only the help desk has a waiting area, so only it tells people to sit down.
@@ -542,7 +558,6 @@ async function load() {
       issueButton('Something else', OTHER, 'pencil-line', 'other'));
     clearIssues();
     update();
-  } catch (e) { if (e.status === 401) showOff(); }
 }
 
 $('f').onsubmit = async (e) => {
@@ -561,23 +576,49 @@ $('f').onsubmit = async (e) => {
     issue_type: selected && selected !== OTHER ? (sub ? `${selected} · ${sub}` : selected) : '',
     description: $('desc').value.trim(),
   };
-  $('go').disabled = true;
-  try {
-    const r = await api('/api/kiosk/walkins', body);
-    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
-    $('stubNo').textContent = 'No. ' + String(r.id).padStart(3, '0');
-    $('stubTime').textContent = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-    $('stubWho').textContent = body.netid ? body.netid.toLowerCase() : body.name.split(' ')[0];
-    $('stubText').textContent = hasSeating ? 'grab a seat. A consultant will come find you.' : 'a consultant will be with you shortly.';
-    const help = selected === OTHER ? null : (sub && helpFor[`${selected} · ${sub}`]) || helpFor[selected] || null;
-    if (consent) showConsent(r.id, help); else showDone(r.id, help);
-  } catch (x) {
-    if (x.status === 401) showOff();
-    $('msg').textContent = x.message;
-  } finally {
-    $('go').disabled = false;
-  }
+  // The next screen shows at once; the check-in is saved in the background. If saving fails,
+  // the form comes back with their entries still in it and says what went wrong.
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  $('msg').textContent = '';
+  const saving = save(body);
+  $('stubNo').textContent = '';
+  $('stubTime').textContent = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  $('stubWho').textContent = body.netid ? body.netid.toLowerCase() : body.name.split(' ')[0];
+  $('stubText').textContent = hasSeating ? 'grab a seat. A consultant will come find you.' : 'a consultant will be with you shortly.';
+  const help = selected === OTHER ? null : (sub && helpFor[`${selected} · ${sub}`]) || helpFor[selected] || null;
+  if (consent) showConsent(saving, help); else showDone(saving, help);
+  saving.then((id) => {
+    const no = 'No. ' + String(id).padStart(3, '0');
+    $('stubNo').textContent = no;
+    $('consentNo').textContent = no;
+  }, (x) => {
+    if (x.status === 401) { showOff(); return; }
+    // Still on this person's screens: take them back to their filled-in form.
+    if (saving !== current) return;
+    clearTimeout(doneTimer);
+    $('doneView').classList.add('hidden');
+    $('consentView').classList.add('hidden');
+    $('formView').inert = false;
+    $('msg').textContent = x.message || 'That didn\'t go through. Try again.';
+    poke();
+  });
 };
+
+// Save a check-in. A busy server or a dropped connection is tried again a few times; a problem
+// with what they entered (a 400 answer) comes straight back.
+let current = null;
+function save(body) {
+  const p = (async () => {
+    for (let i = 0; ; i++) {
+      try { return (await api('/api/kiosk/walkins', body)).id; } catch (x) {
+        if (x.status === 400 || x.status === 401 || i >= 4) throw x;
+        await new Promise((r) => setTimeout(r, 1500 * (i + 1)));
+      }
+    }
+  })();
+  current = p;
+  return p;
+}
 
 // Confirmation stub. With a self-help link it gets a QR code, a Done button and an
 // "I'm all set" button that takes the person out of line (asked twice, so a stray tap can't).
@@ -616,6 +657,7 @@ function startTimer(ms) {
 
 function closeDone() {
   clearTimeout(doneTimer);
+  current = null; // a late error must not land on the next person's form
   reset();
   $('formView').inert = false;
   $('doneView').classList.add('hidden');
@@ -634,17 +676,21 @@ function confirmSolved(id) {
   $('acts').replaceChildren(
     el('span', { class: 'ask' }, 'Leave the line?'),
     el('button', { type: 'button', class: 'line-btn', onclick: () => { askActs(id); focusActs(); } }, 'No, keep my spot'),
-    el('button', { type: 'button', class: 'ink', onclick: async () => {
-      try {
-        await api(`/api/kiosk/walkins/${id}/self-solved`, {});
-        $('stubHead').textContent = "Glad that worked.";
-        $('stubText').textContent = "you're out of the line. Come back any time.";
-        $('help').classList.add('hidden'); $('acts').classList.add('hidden'); $('stub').classList.remove('wide');
-        $('stubHead').focus();
-        startTimer(4000);
-      } catch (x) {
-        $('acts').replaceChildren(el('span', { class: 'ask' }, x.message), el('button', { type: 'button', class: 'ink', onclick: closeDone }, 'Done'));
-      }
+    el('button', { type: 'button', class: 'ink', onclick: () => {
+      // Saved in the background (tried again if the server is busy), so the screen answers at once.
+      (async () => {
+        for (let i = 0; i < 5; i++) {
+          try { await api(`/api/kiosk/walkins/${await id}/self-solved`, {}); return; } catch (x) {
+            if (x.status && x.status < 500) return;
+            await new Promise((r) => setTimeout(r, 1500 * (i + 1)));
+          }
+        }
+      })();
+      $('stubHead').textContent = "Glad that worked.";
+      $('stubText').textContent = "you're out of the line. Come back any time.";
+      $('help').classList.add('hidden'); $('acts').classList.add('hidden'); $('stub').classList.remove('wide');
+      $('stubHead').focus();
+      startTimer(4000);
     } }, "Yes, I'm all set"));
 }
 
@@ -661,7 +707,7 @@ window.addEventListener('resize', () => { if (!$('consentView').classList.contai
 
 // Signing happens in DocuSign on their phone; the iPad shows the text and the QR code.
 function showConsent(id, help) {
-  $('consentNo').textContent = 'No. ' + String(id).padStart(3, '0');
+  $('consentNo').textContent = '';
   $('consentText').replaceChildren(...consent.text.split(/\n\s*\n/).map((t) => el('p', {}, t)));
   $('consentQr').innerHTML = consent.qr; // SVG drawn by our own server from the admin-set link
   $('sigMsg').textContent = '';
@@ -669,13 +715,17 @@ function showConsent(id, help) {
   $('consentView').classList.remove('hidden');
   fitText(); poke();
 
-  $('usePhone').onclick = async () => {
-    try {
-      await api(`/api/kiosk/walkins/${id}/consent`, { method: 'phone' });
-    } catch (x) {
-      if (x.status !== 409) { $('sigMsg').textContent = x.message; return; }
-      // Already claimed or too late: they're still in line, so carry on to the stub.
-    }
+  // Moves on at once; the choice is saved in the background (tried again if the server is busy).
+  // "Already claimed" or "too late" answers don't matter: they're still in line either way.
+  $('usePhone').onclick = () => {
+    (async () => {
+      for (let i = 0; i < 5; i++) {
+        try { await api(`/api/kiosk/walkins/${await id}/consent`, { method: 'phone' }); return; } catch (x) {
+          if (x.status && x.status < 500) return;
+          await new Promise((r) => setTimeout(r, 1500 * (i + 1)));
+        }
+      }
+    })();
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
     $('consentView').classList.add('hidden');
     showDone(id, help, 'phone');

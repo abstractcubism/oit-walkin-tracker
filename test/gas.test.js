@@ -40,9 +40,10 @@ test('builds every page with the shim and no leftover server paths', () => {
   const fs = require('node:fs');
   for (const f of fs.readdirSync(dist).filter((x) => x.startsWith('page_'))) {
     const html = fs.readFileSync(`${dist}/${f}`, 'utf8');
-    assert.match(html, /window\.APP = \{/, f);
+    assert.match(html, /<!--SHARED:common-->/, f);
     assert.doesNotMatch(html, /src="\/(common|icons)\.js"|href="\/app\.css"/, f);
   }
+  assert.match(fs.readFileSync(`${dist}/shared_common.html`, 'utf8'), /window\.APP = \{/, 'the shim is in the shared part');
 });
 
 test('only signed-in people on the consultant list get in', () => {
@@ -54,8 +55,9 @@ test('only signed-in people on the consultant list get in', () => {
   assert.equal(g.as(CONSULTANT).api('GET', '/api/me').body.name, 'Alex Consultant');
   assert.equal(g.as(CONSULTANT).api('GET', '/api/admin').status, 403);
   assert.equal(g.as(ADMIN).api('GET', '/api/admin').status, 200);
-  // The page HTML is only handed out for known pages.
+  // The page HTML is only handed out for known pages, with the shared parts put back.
   assert.throws(() => g.call('page', '../Main'));
+  assert.match(g.call('page', 'dashboard'), /window\.APP = \{/);
 });
 
 test('kiosk check-in, claim race, ticket and resolve', () => {
@@ -217,10 +219,16 @@ test('speed: the queue is served from the shared cache, and changes show up righ
   assert.equal(reads, 0, 'a second screen polling the queue reads nothing from the Sheet');
   g.as(CONSULTANT).api('POST', '/api/walkins/1/claim', {});
   assert.equal(g.as(ADMIN).api('GET', '/api/walkins?view=open').body[0].status, 'claimed', 'no stale cache after a change');
-  // The first load brings every page and who's signed in.
+  // The first load brings every page and doesn't touch the Sheet.
+  reads = 0;
   const boot = JSON.parse(g.as(ADMIN).call('bootJson'));
   assert.equal(Object.keys(boot.pages).length, 7);
-  assert.equal(boot.me.body.email, ADMIN);
+  assert.equal(reads, 0, 'the page shows without waiting on the Sheet');
+  // Then one call brings who's signed in, the locations and the last day of walk-ins.
+  const d = g.as(ADMIN).call('bootData', {});
+  assert.equal(d.me.body.email, ADMIN);
+  assert.equal(d.locations.status, 200);
+  assert.ok(Array.isArray(d.walkins.body));
   assert.doesNotMatch(g.call('bootJson'), /<\/script/i, 'safe inside a script tag');
 });
 

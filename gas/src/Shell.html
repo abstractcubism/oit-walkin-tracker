@@ -37,13 +37,32 @@
   var frame = document.getElementById('page');
   var loading = document.getElementById('loading');
   var boot = window.BOOT || {};
-  var cache = boot.pages || {}; // every page's HTML, sent with the first load
+  var shared = boot.shared || {};
+  // Every page's HTML, sent with the first load, with the parts they all share put back in.
+  var withShared = function (h) { return h.replace(/<!--SHARED:(\w+)-->/g, function (m, k) { return shared[k] != null ? shared[k] : m; }); };
+  var cache = {};
+  Object.keys(boot.pages || {}).forEach(function (n) { cache[n] = withShared(boot.pages[n]); });
   // Answers that rarely change, kept for as long as this tab is open: who's signed in and the
   // location list. Cleared whenever something that changes them is saved.
   var remembered = {};
   var view = function () { try { return localStorage.getItem('viewAs') || ''; } catch (e) { return ''; } };
-  if (boot.me && boot.me.status === 200) remembered['GET /api/me|'] = boot.me;
-  if (boot.me && boot.me.body && boot.me.body.notListed) setTimeout(function () { showBlocked(boot.me.body.notListed); });
+  // The last day of walk-ins comes with the first answer (bootData below), so the queue's first
+  // load needs no trip of its own. Used once, and only while fresh.
+  var early = null;
+  function fromEarly(path) {
+    var e = early;
+    early = null;
+    if (!e || Date.now() - Date.parse(e.at) > 60000) return null;
+    var q = new URLSearchParams(path.split('?')[1] || '');
+    if (q.get('view')) return null;
+    var since = q.get('since') ? new Date(q.get('since')).toISOString() : '';
+    var loc = q.get('location');
+    var rows = e.body.filter(function (w) {
+      return (!since || w.created_at >= since || w.status === 'waiting' || w.status === 'claimed') &&
+        (!loc || String(w.location_id) === loc);
+    });
+    return { status: 200, body: rows };
+  }
   var KEYS = { kiosk: 'walkin.kiosk', tv: 'walkin.tv' };
 
   function store(k, v) {
@@ -53,6 +72,9 @@
   // An iPad or TV keeps its link in this browser, and in the page address too, so a Home Screen
   // shortcut or bookmark still works if the browser clears its storage.
   var tokens = { kiosk: stored('kiosk'), tv: stored('tv') };
+  var keyFor = function (method, path, viewAs) {
+    return method + ' ' + path + '|' + (viewAs || '') + (tokens.kiosk ? '|k' : '') + (tokens.tv ? '|t' : '');
+  };
 
   function run(fn, args) {
     return new Promise(function (resolve, reject) {
@@ -60,6 +82,19 @@
       r[fn].apply(r, args);
     });
   }
+
+  // Who is signed in, the locations and today's walk-ins, asked for once while the page draws.
+  // Pages asking for any of these wait for this answer instead of asking again.
+  // Started once the page address (and any iPad or TV link in it) is known, below.
+  var startFirst;
+  var first = new Promise(function (go) { startFirst = go; }).then(function () {
+    return run('bootData', [{ kiosk: tokens.kiosk, tv: tokens.tv, viewAs: view() }]);
+  }).then(function (d) {
+    if (d.me && d.me.status === 200) remembered[keyFor('GET', '/api/me', view())] = d.me;
+    if (d.locations && d.locations.status === 200) remembered[keyFor('GET', '/api/locations', view())] = d.locations;
+    if (d.walkins && d.walkins.status === 200) early = d.walkins;
+    if (d.me && d.me.body && d.me.body.notListed) showBlocked(d.me.body.notListed);
+  }, function () {});
 
   var PAGES = { '/setup': 'setup', '/kiosk': 'kiosk', '/tv': 'tv', '/dashboard': 'dashboard', '/reports': 'reports', '/admin': 'admin' };
   function pageFor(path) {
@@ -139,11 +174,14 @@
     var body = opts.body ? JSON.parse(opts.body) : undefined;
     var headers = opts.headers || {};
     var ctx = { kiosk: tokens.kiosk, tv: tokens.tv, viewAs: headers['X-View-As'] || '' };
-    var key = method + ' ' + path + '|' + (ctx.viewAs || '') + (tokens.kiosk ? '|k' : '') + (tokens.tv ? '|t' : '');
+    var key = keyFor(method, path, ctx.viewAs);
     var keep = method === 'GET' && (path === '/api/me' || path === '/api/locations');
     if (method !== 'GET' && /^\/api\/(kiosk|tv)\/(setup|unlink)|^\/api\/admin\//.test(path)) remembered = {};
-    var answer = keep && remembered[key] ? Promise.resolve(remembered[key]) : run('apiCall', [method, String(path), body, ctx]);
-    return answer.then(function (res) {
+    var gate = method === 'GET' && /^\/api\/(me|locations|walkins)(\?|$)/.test(path) ? first : Promise.resolve();
+    return gate.then(function () {
+      var quick = method === 'GET' && !tokens.kiosk && !tokens.tv && /^\/api\/walkins(\?|$)/.test(path) ? fromEarly(path) : null;
+      return quick ? quick : keep && remembered[key] ? remembered[key] : run('apiCall', [method, String(path), body, ctx]);
+    }).then(function (res) {
       if (keep && res.status === 200) remembered[key] = res;
       if (res.device) {
         tokens[res.device.slot] = res.device.token || '';
@@ -184,6 +222,7 @@
     // A bookmarked iPad or TV link brings its token with it.
     if (p.k && !tokens.kiosk) { tokens.kiosk = p.k; store('kiosk', p.k); }
     if (p.t && !tokens.tv) { tokens.tv = p.t; store('tv', p.t); }
+    startFirst();
     show(p.p || '/', 'replace');
   });
 })();

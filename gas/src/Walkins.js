@@ -41,6 +41,16 @@ function recordEvent(walkinId, action, opts) {
   Db.insert('events', { walkin_id: Number(walkinId), at: nowIso(), actor: o.actor || null, via: o.via || 'dashboard', action, detail: o.detail == null ? null : String(o.detail) });
 }
 
+// Opening a walk-in is logged once per person per 10 minutes. A note in the shared cache
+// skips the locked check on reopens, so the walk-in page doesn't wait for a save each time.
+function noteView(walkinId, actor) {
+  const c = CacheService.getScriptCache();
+  const key = `view:${Number(walkinId)}:${actor}`;
+  if (c.get(key)) return;
+  Db.locked(() => recordView(walkinId, actor));
+  c.put(key, '1', VIEW_QUIET_MINUTES * 60);
+}
+
 function recordView(walkinId, actor) {
   const since = new Date(Date.now() - VIEW_QUIET_MINUTES * 60e3).toISOString();
   const recent = Db.read('events', 400).some((e) => e.walkin_id === Number(walkinId) && e.actor === actor && e.at >= since);

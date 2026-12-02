@@ -36,9 +36,10 @@ const TABLES = {
 // The queue, the TV and Slack only look at the newest walk-ins. Older ones still open are rare
 // (they'd be from an earlier day); reports read the whole tab.
 const RECENT_ROWS = 600;
-// Tabs (and the newest-walk-ins view) kept in the shared cache. The activity log isn't: it's
-// only read when someone opens one walk-in.
-const CACHED = { users: true, locations: true, issues: true, devices: true, settings: true, walkins: true };
+// Tabs kept in the shared cache. The walk-ins and activity tabs can be large, so only their
+// newest rows are (whole-tab reads, for reports and old walk-ins, go to the Sheet).
+const CACHED = { users: true, locations: true, issues: true, devices: true, settings: true, walkins: true, events: true };
+const BIG = { walkins: true, events: true };
 const CACHE_SECONDS = 6 * 3600;
 
 const Db = (() => {
@@ -124,8 +125,7 @@ const Db = (() => {
     const key = recent ? `${name}:${recent}` : name;
     if (mem[name]) return recent ? mem[name].slice(-recent) : mem[name];
     if (mem[key]) return mem[key];
-    // The whole walk-ins tab can be large; only its newest rows go in the shared cache.
-    const useCache = CACHED[name] && (name !== 'walkins' || recent) && !dirty[name];
+    const useCache = CACHED[name] && (!BIG[name] || recent) && !dirty[name];
     const ckey = useCache ? `t:${key}:${version(name)}` : null;
     if (ckey) {
       const hit = cacheGet(ckey);

@@ -264,7 +264,7 @@ const ROUTES = {
   'GET walkins/:id': ['user', ({ id, ctx }) => {
     const w = findWalkin(id);
     if (!w) return bad('Walk-in not found.', 404);
-    Db.locked(() => recordView(id, ctx.user.email)); // opening it shows personal details
+    noteView(id, ctx.user.email); // opening it shows personal details
     return ok(Object.assign(decorate(findWalkin(id)), { activity: activityFor(id) }));
   }],
 
