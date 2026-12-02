@@ -40,7 +40,7 @@ test('builds every page with the shim and no leftover server paths', () => {
   const fs = require('node:fs');
   for (const f of fs.readdirSync(dist).filter((x) => x.startsWith('page_'))) {
     const html = fs.readFileSync(`${dist}/${f}`, 'utf8');
-    assert.match(html, /<!--SHARED:common-->/, f);
+    assert.match(html, /@@SHARED:common@@/, f);
     assert.doesNotMatch(html, /src="\/(common|icons)\.js"|href="\/app\.css"/, f);
   }
   assert.match(fs.readFileSync(`${dist}/shared_common.html`, 'utf8'), /window\.APP = \{/, 'the shim is in the shared part');

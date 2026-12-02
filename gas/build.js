@@ -73,7 +73,7 @@ function build() {
   const icons = read(path.join(pub, 'icons.js'));
 
   // The stylesheet, common.js (with the logo) and icons are the same in every page, so they're
-  // kept once (shared_*.html) and pages hold a marker; the shell (and page() in Main.js) puts
+  // kept once (shared_*.html) and pages hold a plain-text marker (not an HTML comment: Apps Script strips those); the shell (and page() in Main.js) puts
   // them back. That keeps the first load about a third of the size.
   const shared = {
     css: `<style>\n${css}\n</style>`,
@@ -85,9 +85,9 @@ function build() {
   for (const [name, file] of Object.entries(PAGES)) {
     let html = read(path.join(pub, file));
     if (name === 'setup') html = signOutToGoogle(html, file);
-    html = html.replace('<link rel="stylesheet" href="/app.css">', '<!--SHARED:css-->');
-    html = html.replace('<script src="/common.js"></script>', '<!--SHARED:common-->');
-    html = html.replace('<script src="/icons.js"></script>', '<!--SHARED:icons-->');
+    html = html.replace('<link rel="stylesheet" href="/app.css">', '@@SHARED:css@@');
+    html = html.replace('<script src="/common.js"></script>', '@@SHARED:common@@');
+    html = html.replace('<script src="/icons.js"></script>', '@@SHARED:icons@@');
     if (/(src|href)="\/(app\.css|common\.js|icons\.js)"/.test(html)) throw new Error(`${file}: asset not inlined`);
     // Adapt the page's own inline scripts (the ones without a src).
     html = html.replace(/<script>([\s\S]*?)<\/script>/g, (m, js) => `<script>${adaptJs(js)}</script>`);

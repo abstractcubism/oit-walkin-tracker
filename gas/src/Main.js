@@ -8,10 +8,10 @@
 //  doPost  Slack button presses and the ticket box. Only used through the Slack link deployment.
 
 const PAGES = ['setup', 'kiosk', 'tv', 'dashboard', 'walkin', 'reports', 'admin'];
-// Parts every page shares, sent once (see gas/build.js); pages hold <!--SHARED:name--> markers.
+// Parts every page shares, sent once (see gas/build.js); pages hold @@SHARED:name@@ markers.
 const SHARED = ['css', 'common', 'icons'];
 const pageFile = (f) => HtmlService.createHtmlOutputFromFile(f).getContent();
-const withShared = (html) => html.replace(/<!--SHARED:(\w+)-->/g, (m, k) => (SHARED.indexOf(k) >= 0 ? pageFile('shared_' + k) : m));
+const withShared = (html) => html.replace(/@@SHARED:(\w+)@@/g, (m, k) => (SHARED.indexOf(k) >= 0 ? pageFile('shared_' + k) : m));
 
 function doGet(e) {
   const email = String(Session.getActiveUser().getEmail() || '');

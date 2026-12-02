@@ -119,7 +119,8 @@ function createGas(opts = {}) {
     ContentService: { createTextOutput: (t) => ({ getContent: () => t }) },
     HtmlService: {
       createHtmlOutput: (s) => htmlOut(s),
-      createHtmlOutputFromFile: (n) => htmlOut(fs.readFileSync(path.join(dist, `${n}.html`), 'utf8')),
+      // Like Apps Script, drop HTML comments from the file (outside scripts it's what the real one does).
+      createHtmlOutputFromFile: (n) => htmlOut(fs.readFileSync(path.join(dist, `${n}.html`), 'utf8').replace(/<!--[\s\S]*?-->/g, '')),
     },
     ScriptApp: {
       getProjectTriggers: () => state.triggers.map((h) => ({ getHandlerFunction: () => h })),
