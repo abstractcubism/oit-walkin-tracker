@@ -105,12 +105,39 @@ function servicenowLink(base, ticket) {
 }
 
 // Top navigation for staff pages: skip link, Rutgers R, page links, who is signed in.
+// The bar is drawn at once from who was signed in last time in this browser, then checked
+// against the server; if that changed (another account, or a new role) the page reloads.
+const ME_KEY = 'walkin.me';
+function rememberedMe() {
+  try { const m = JSON.parse(localStorage.getItem(ME_KEY) || 'null'); return m && m.viewAs === viewAs() ? m.me : null; } catch { return null; }
+}
+function rememberMe(me) {
+  try { if (me) localStorage.setItem(ME_KEY, JSON.stringify({ viewAs: viewAs(), me })); else localStorage.removeItem(ME_KEY); } catch {}
+}
 async function staffNav(active) {
-  // Show the bar right away (logo only) so the page doesn't jump when the menu arrives.
-  const early = el('header', { 'aria-hidden': 'true' }, el('div', { class: 'topbar' }, el('span', { class: 'brand' }, brandMark())));
-  document.body.prepend(early);
-  let me;
-  try { me = await api('/api/me'); } finally { early.remove(); }
+  const fresh = api('/api/me').then((me) => { rememberMe(me); return me; }, (e) => { rememberMe(null); throw e; });
+  const known = rememberedMe();
+  if (known) {
+    drawStaffNav(active, known);
+    fresh.then((me) => {
+      if (me.email !== known.email || me.role !== known.role || me.realRole !== known.realRole) location.reload();
+      else if (me.name !== known.name) drawStaffNav(active, me);
+    }).catch(() => {});
+    return known;
+  }
+  // First visit in this browser: the logo right away, the rest when the server answers.
+  drawStaffNav(active, null);
+  const me = await fresh;
+  drawStaffNav(active, me);
+  return me;
+}
+function drawStaffNav(active, me) {
+  const old = document.querySelector('body > header.staff');
+  if (old) old.remove();
+  if (!me) {
+    document.body.prepend(el('header', { class: 'staff', 'aria-hidden': 'true' }, el('div', { class: 'topbar' }, el('span', { class: 'brand' }, brandMark()))));
+    return;
+  }
   const links = [['/dashboard', 'Queue']];
   if (isSupervisor(me.role)) links.push(['/reports', 'Reports']);
   links.push(['/setup', 'Setup']);
@@ -129,17 +156,16 @@ async function staffNav(active) {
   const initials = display.split(/[\s.]+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('');
   const main = document.querySelector('main');
   if (main && !main.id) main.id = 'main';
-  const header = el('header', {},
+  const header = el('header', { class: 'staff' },
     el('a', { class: 'skip', href: '#main' }, 'Skip to main content'),
     el('nav', { class: 'topbar', 'aria-label': 'Main' },
       el('span', { class: 'brand' }, brandMark()),
       links.map(([href, label]) => el('a', { href, class: 'nav', 'aria-current': href === active ? 'page' : null }, label)),
       switcher,
       el('span', { class: 'me', title: me.email }, el('span', { class: 'avatar', 'aria-hidden': 'true' }, initials), el('span', { class: 'hide-sm' }, display)),
-      el('button', { onclick: async () => { await api('/api/auth/logout', {}); location.href = '/login'; } }, 'Sign out')));
+      el('button', { onclick: async () => { rememberMe(null); await api('/api/auth/logout', {}); location.href = '/login'; } }, 'Sign out')));
   document.body.prepend(header);
   labelEmptyHeaders();
-  return me;
 }
 
 // Table columns that hold only buttons get a name for screen readers (WCAG 1.3.1).

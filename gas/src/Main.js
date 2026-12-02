@@ -78,6 +78,7 @@ function warm() {
   Db.resetCache();
   ['users', 'locations', 'issues', 'devices', 'settings'].forEach((n) => Db.read(n));
   Db.read('walkins', RECENT_ROWS);
+  Db.read('events', 3000);
 }
 
 function doPost(e) {
