@@ -156,6 +156,23 @@ code { font-family: var(--mono); background: var(--light-gray); padding: 2px 7px
 .signin .brandmark { margin-bottom: 22px; }
 .signin .btn { width: 100%; margin-top: 10px; padding: 13px; }
 
+/* Placeholders while a page waits for its data: gray bars in the shape of what's coming, so the page
+   shows right away. Each group has a hidden "Loading" for screen readers; the bars themselves are hidden from them. */
+.skel { display: block; height: 14px; background: var(--line); animation: skel-pulse 1.1s ease-in-out infinite alternate; }
+.skel.inline { display: inline-block; vertical-align: middle; }
+@keyframes skel-pulse { from { opacity: .9; } to { opacity: .35; } }
+.skel-row { display: flex; align-items: center; gap: 18px; padding: 18px; border-bottom: 1px solid var(--line); }
+.skel-row:last-child { border-bottom: 0; }
+.skel-row .skel:nth-child(1) { width: 56px; height: 22px; flex: none; }
+.skel-row .skel:nth-child(2) { width: 120px; flex: none; }
+.skel-row .skel:nth-child(3) { flex: 1; max-width: 340px; }
+.skel-row .skel:nth-child(4) { width: 88px; height: 36px; flex: none; margin-left: auto; }
+.skel-lines { display: grid; gap: 10px; padding: 4px 0; }
+.skel-lines .skel:nth-child(2n) { width: 70%; }
+.skel-lines .skel:nth-child(3n) { width: 45%; }
+.skel-tab { width: 110px; height: 18px; margin: 14px 18px 12px 0; }
+.skel-num { width: 1.4em; height: .9em; }
+
 @media (max-width: 680px) {
   .topbar { padding: 0 10px; gap: 2px; flex-wrap: wrap; }
   .topbar a.nav { padding: 0 9px; }

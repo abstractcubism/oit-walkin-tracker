@@ -90,6 +90,11 @@
   .go.ready:active .icon { transform: translateX(6px); }
   .msg { min-height: 1.4em; margin-top: 10px; font-size: 1rem; color: var(--scarlet); font-weight: 500; }
 
+  /* Gray placeholders until the first answer from the server arrives. */
+  .skel { display: block; height: 1.1em; background: var(--rule); animation: skel-pulse 1.1s ease-in-out infinite alternate; }
+  @keyframes skel-pulse { from { opacity: .9; } to { opacity: .35; } }
+  .issue .skel { width: 55%; margin: 0 14px; }
+
   /* Issues: a printed menu rather than a wall of cards */
   .issues { margin-top: 10px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-auto-rows: 1fr; flex: 1; min-height: 0; border-top: 1px solid var(--rule); }
   /* Each issue is a real button (keyboard, VoiceOver and Switch Control can reach it). Issues with
@@ -266,7 +271,7 @@
     </form>
     <section class="what" aria-labelledby="whatLabel">
       <h2 class="label" id="whatLabel">What do you need help with?</h2>
-      <div class="issues" id="issues" role="group" aria-labelledby="whatLabel"></div>
+      <div class="issues" id="issues" role="group" aria-labelledby="whatLabel"><div class="issue" aria-hidden="true"><i class="skel"></i></div><div class="issue" aria-hidden="true"><i class="skel"></i></div><div class="issue" aria-hidden="true"><i class="skel"></i></div><div class="issue" aria-hidden="true"><i class="skel"></i></div><div class="issue" aria-hidden="true"><i class="skel"></i></div><div class="issue" aria-hidden="true"><i class="skel"></i></div><div class="issue" aria-hidden="true"><i class="skel"></i></div><div class="issue" aria-hidden="true"><i class="skel"></i></div></div>
     </section>
   </main>
 </div>

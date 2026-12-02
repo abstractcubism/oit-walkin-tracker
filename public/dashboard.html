@@ -60,14 +60,14 @@
 <body>
 <main>
   <h1 class="sr-only">Walk-in queue</h1>
-  <div class="tabs" id="tabs" role="group" aria-label="Show location"></div>
+  <div class="tabs" id="tabs" role="group" aria-label="Show location"><i class="skel inline skel-tab" aria-hidden="true"></i><i class="skel inline skel-tab" aria-hidden="true"></i><i class="skel inline skel-tab" aria-hidden="true"></i></div>
   <div class="qhead">
-    <h2 class="sec">Waiting <b id="nOpen">0</b></h2>
+    <h2 class="sec">Waiting <b id="nOpen"><i class="skel inline skel-num" aria-hidden="true"></i></b></h2>
     <label class="sound"><input type="checkbox" id="sound"> Sound for new walk-ins</label>
   </div>
-  <div class="q" id="open"></div>
+  <div class="q" id="open"><div role="status"><span class="sr-only">Loading walk-ins</span><div class="skel-row" aria-hidden="true"><i class="skel"></i><i class="skel"></i><i class="skel"></i><i class="skel"></i></div><div class="skel-row" aria-hidden="true"><i class="skel"></i><i class="skel"></i><i class="skel"></i><i class="skel"></i></div><div class="skel-row" aria-hidden="true"><i class="skel"></i><i class="skel"></i><i class="skel"></i><i class="skel"></i></div></div></div>
   <details id="doneBox">
-    <summary><h2 class="sec">Finished today <b id="nDone">0</b></h2></summary>
+    <summary><h2 class="sec">Finished today <b id="nDone"><i class="skel inline skel-num" aria-hidden="true"></i></b></h2></summary>
     <div class="q" id="done"></div>
   </details>
 </main>
@@ -193,9 +193,13 @@ async function refresh() {
   me = await staffNav('/dashboard');
   $('sound').checked = !!prefs.sound;
   $('sound').onchange = (e) => { prefs.sound = e.target.checked; savePrefs(); };
+  // Ask for the locations and today's walk-ins at the same time.
+  const midnight = new Date(); midnight.setHours(0, 0, 0, 0);
+  const today = api('/api/walkins?' + new URLSearchParams({ since: midnight.toISOString() }));
   locs = await api('/api/locations');
   if (prefs.loc && !locs.some((l) => String(l.id) === String(prefs.loc))) prefs.loc = '';
-  await refresh();
+  all = await today;
+  render();
   setInterval(() => refresh().catch(() => {}), 5000);
 })();
 </script>

@@ -106,7 +106,11 @@ function servicenowLink(base, ticket) {
 
 // Top navigation for staff pages: skip link, Rutgers R, page links, who is signed in.
 async function staffNav(active) {
-  const me = await api('/api/me');
+  // Show the bar right away (logo only) so the page doesn't jump when the menu arrives.
+  const early = el('header', { 'aria-hidden': 'true' }, el('div', { class: 'topbar' }, el('span', { class: 'brand' }, brandMark())));
+  document.body.prepend(early);
+  let me;
+  try { me = await api('/api/me'); } finally { early.remove(); }
   const links = [['/dashboard', 'Queue']];
   if (isSupervisor(me.role)) links.push(['/reports', 'Reports']);
   links.push(['/setup', 'Setup']);
