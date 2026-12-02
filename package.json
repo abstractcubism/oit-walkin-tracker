@@ -7,7 +7,10 @@
     "start": "node --disable-warning=ExperimentalWarning src/server.js",
     "dev": "node scripts/dev.js",
     "sheets:check": "node --disable-warning=ExperimentalWarning scripts/sheets-check.js",
-    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js"
+    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js",
+    "gas:build": "node gas/build.js",
+    "gas:dev": "node gas/dev.js",
+    "gas:push": "node gas/build.js && npx --yes @google/clasp@2.4.2 push --force"
   },
   "dependencies": {
     "express": "^4.22.3",
@@ -17,5 +20,8 @@
   "private": true,
   "engines": {
     "node": ">=22.13"
+  },
+  "devDependencies": {
+    "qrcode-generator": "^2.0.4"
   }
 }

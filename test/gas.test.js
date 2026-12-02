@@ -1,0 +1,172 @@
+// The Apps Script version (gas/), run against the stand-in in gas/mock.js.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { build } = require('../gas/build');
+const { createGas } = require('../gas/mock');
+
+const ADMIN = 'boss@scarletmail.rutgers.edu';
+const CONSULTANT = 'abc123@scarletmail.rutgers.edu';
+let dist;
+test.before(() => { dist = build(); });
+
+function fresh(props = {}) {
+  const slack = { users: { U1: CONSULTANT, U2: 'nobody@example.com' } };
+  const g = createGas({
+    dist,
+    props: Object.assign({ ADMIN_EMAILS: ADMIN, APP_URL: 'https://script.google.com/a/macros/rutgers.edu/s/ID/exec' }, props),
+    fetch(url, params) {
+      const body = params && params.payload ? JSON.parse(params.payload) : {};
+      if (url.endsWith('/chat.postMessage')) return { body: { ok: true, channel: 'C1', ts: '111.222' } };
+      if (url.endsWith('/users.info')) return { body: { ok: true, user: { profile: { email: slack.users[body.user] } } } };
+      return { body: { ok: true } };
+    },
+  });
+  g.call('setupApp');
+  g.as(ADMIN);
+  g.api('POST', '/api/admin/users', { email: CONSULTANT, name: 'Alex Consultant' });
+  const kiosk = g.api('POST', '/api/kiosk/setup', { location_id: 1 }).device.token;
+  const checkIn = (b) => g.api('POST', '/api/kiosk/walkins', b, { kiosk });
+  return { g, kiosk, checkIn };
+}
+
+const SLACK = { SLACK_BOT_TOKEN: 'xoxb-test', SLACK_CHANNEL: 'C1', SLACK_VERIFICATION_TOKEN: 'vtok', SLACK_TEAM_ID: 'T1' };
+const press = (g, actions, user = 'U1', extra = {}) => g.call('doPost', {
+  parameter: { payload: JSON.stringify(Object.assign({ type: 'block_actions', token: 'vtok', team: { id: 'T1' }, user: { id: user }, response_url: 'https://hooks.slack.test/resp', actions }, extra)) },
+});
+const lastUpdate = (g) => g.state.fetches.filter((f) => f.url.endsWith('/chat.update')).pop();
+const notes = (g) => g.state.fetches.filter((f) => f.url === 'https://hooks.slack.test/resp').map((f) => f.body.text);
+
+test('builds every page with the shim and no leftover server paths', () => {
+  const fs = require('node:fs');
+  for (const f of fs.readdirSync(dist).filter((x) => x.startsWith('page_'))) {
+    const html = fs.readFileSync(`${dist}/${f}`, 'utf8');
+    assert.match(html, /window\.APP = \{/, f);
+    assert.doesNotMatch(html, /src="\/(common|icons)\.js"|href="\/app\.css"/, f);
+  }
+});
+
+test('only signed-in people on the consultant list get in', () => {
+  const { g } = fresh();
+  assert.equal(g.as('').api('GET', '/api/me').status, 401);
+  assert.equal(g.as('student@scarletmail.rutgers.edu').api('GET', '/api/me').status, 403);
+  assert.equal(g.as(CONSULTANT).api('GET', '/api/me').body.name, 'Alex Consultant');
+  assert.equal(g.as(CONSULTANT).api('GET', '/api/admin').status, 403);
+  assert.equal(g.as(ADMIN).api('GET', '/api/admin').status, 200);
+  // The page HTML is only handed out for known pages.
+  assert.throws(() => g.call('page', '../Main'));
+});
+
+test('kiosk check-in, claim race, ticket and resolve', () => {
+  const { g, checkIn } = fresh();
+  assert.equal(checkIn({ netid: 'bad id' }).status, 400);
+  assert.equal(checkIn({ netid: 'abc123' }).status, 400); // no issue
+  assert.equal(checkIn({ netid: 'abc123', issue_type: 'Wi-Fi' }).status, 400); // needs eduroam/RUatHome
+  assert.equal(checkIn({ netid: 'abc123', issue_type: 'Software · Other' }).status, 400); // which software?
+  assert.equal(checkIn({ netid: 'abc123', issue_type: 'Wi-Fi · eduroam' }).body.id, 1);
+  assert.equal(g.api('GET', '/api/kiosk/info').status, 401, 'kiosk needs its token');
+
+  assert.equal(g.as(CONSULTANT).api('POST', '/api/walkins/1/claim', {}).body.status, 'claimed');
+  const again = g.as(ADMIN).api('POST', '/api/walkins/1/claim', {});
+  assert.equal(again.status, 409);
+  assert.match(again.body.error, /Alex Consultant/);
+  assert.equal(g.as(CONSULTANT).api('POST', '/api/walkins/1/resolve', {}).status, 400);
+  assert.equal(g.api('POST', '/api/walkins/1/update', { ticket: 'nope' }).status, 400);
+  assert.equal(g.api('POST', '/api/walkins/1/update', { ticket: 'inc0012345' }).body.ticket, 'INC0012345');
+  const done = g.api('POST', '/api/walkins/1/resolve', {});
+  assert.equal(done.body.status, 'resolved');
+  assert.deepEqual(done.body.activity.map((a) => a.action), ['checked_in', 'claimed', 'ticket', 'resolved']);
+  // Stored as plain text in the Sheet.
+  const row = g.book.sheets['Walk-ins'].rows[1];
+  assert.equal(row[4], 'abc123');
+});
+
+test('TV link sees only its queue, and unlinking stops it', () => {
+  const { g, checkIn } = fresh();
+  checkIn({ netid: 'xyz9', issue_type: 'Canvas' });
+  const tv = g.api('POST', '/api/tv/setup', { location_id: 1 }).device.token;
+  const q = g.api('GET', '/api/tv/queue', null, { tv });
+  assert.equal(q.body.waiting[0].who, 'xyz9');
+  assert.equal(q.body.waiting[0].issue, 'Canvas');
+  assert.equal(JSON.stringify(q.body).includes('@'), false, 'no emails on the TV');
+  g.api('POST', '/api/tv/unlink', {}, { tv });
+  assert.equal(g.api('GET', '/api/tv/queue', null, { tv }).status, 401);
+});
+
+test('Slack: post with Claim, then ticket box and Resolve, all from the message', () => {
+  const { g, checkIn } = fresh(SLACK);
+  checkIn({ netid: 'abc123', issue_type: 'Printing' });
+  const post = g.state.fetches.find((f) => f.url.endsWith('/chat.postMessage'));
+  assert.ok(post, 'posted to Slack');
+  assert.match(JSON.stringify(post.body.blocks), /abc123/, 'NetID in the post');
+  assert.match(JSON.stringify(post.body.blocks), /exec\?p=%2Fw%2F1/, 'link to the walk-in');
+  assert.equal(post.body.blocks.at(-1).elements[0].action_id, 'claim');
+
+  press(g, [{ action_id: 'claim', value: '1', block_id: 'act-1' }]);
+  const claimed = lastUpdate(g).body;
+  assert.match(JSON.stringify(claimed.blocks), /Claimed by \*Alex Consultant\*/);
+  const box = claimed.blocks.find((b) => b.type === 'input');
+  assert.equal(box.dispatch_action, true);
+  assert.equal(claimed.blocks.at(-1).elements[0].action_id, 'resolve');
+
+  // Resolve without a ticket: a private note, nothing changes.
+  press(g, [{ action_id: 'resolve', value: '1' }]);
+  assert.match(notes(g).pop(), /ticket/);
+  // Someone else can't change it.
+  g.as(ADMIN).api('POST', '/api/admin/users', { email: 'nobody@scarletmail.rutgers.edu' });
+  // Bad ticket, then a good one typed in the box.
+  press(g, [{ action_id: 'ticket', block_id: box.block_id, value: 'hello' }]);
+  assert.match(notes(g).pop(), /INC0012345/);
+  press(g, [{ action_id: 'ticket', block_id: box.block_id, value: 'inc0099999' }]);
+  assert.match(JSON.stringify(lastUpdate(g).body.blocks), /INC0099999/);
+  press(g, [{ action_id: 'resolve', value: '1' }]);
+  const resolved = lastUpdate(g).body;
+  assert.match(JSON.stringify(resolved.blocks), /Resolved by \*Alex Consultant\*/);
+  assert.equal(resolved.blocks.some((b) => b.type === 'actions' || b.type === 'input'), false);
+
+  const w = g.as(ADMIN).api('GET', '/api/walkins/1').body;
+  assert.equal(w.status, 'resolved');
+  assert.deepEqual(w.activity.filter((a) => a.via === 'slack').map((a) => a.action), ['claimed', 'ticket', 'resolved']);
+});
+
+test('Slack: dashboard changes update the post; strangers and fakes are turned away', () => {
+  const { g, checkIn } = fresh(SLACK);
+  checkIn({ netid: 'abc123', issue_type: 'Printing' });
+  g.as(ADMIN).api('POST', '/api/walkins/1/claim', {});
+  assert.match(JSON.stringify(lastUpdate(g).body.blocks), /Claimed by/);
+
+  // Someone else in Slack can't take or change a claimed walk-in.
+  press(g, [{ action_id: 'ticket', block_id: 'ticket-1-x', value: 'INC0012345' }]);
+  assert.match(notes(g).pop(), /theirs/);
+  // Not on the consultant list.
+  press(g, [{ action_id: 'claim', value: '1' }], 'U2');
+  assert.match(notes(g).pop(), /isn't linked/);
+  // Wrong verification token or workspace: ignored entirely.
+  const before = g.state.fetches.length;
+  press(g, [{ action_id: 'resolve', value: '1' }], 'U1', { token: 'wrong' });
+  press(g, [{ action_id: 'resolve', value: '1' }], 'U1', { team: { id: 'T999' } });
+  assert.equal(g.state.fetches.length, before);
+  assert.equal(g.api('GET', '/api/walkins/1').body.ticket, null);
+});
+
+test('Slack outage: walk-in is saved, post retried later', () => {
+  const { g, checkIn } = fresh(SLACK);
+  const ok = g.state.fetch;
+  g.state.fetch = () => ({ code: 500, body: { ok: false, error: 'fatal_error' } });
+  assert.equal(checkIn({ netid: 'abc123', issue_type: 'Canvas' }).status, 200);
+  g.state.fetch = ok;
+  g.call('slackRetry');
+  assert.ok(g.state.fetches.filter((f) => f.url.endsWith('/chat.postMessage')).length >= 2);
+  assert.equal(g.book.sheets['Walk-ins'].rows[1][20], 'sent');
+});
+
+test('retention erases personal details from old closed walk-ins', () => {
+  const { g, checkIn } = fresh({ RETENTION_DAYS: '1' });
+  checkIn({ netid: 'abc123', issue_type: 'Canvas', description: 'my laptop' });
+  g.api('POST', '/api/walkins/1/left', {});
+  const row = g.book.sheets['Walk-ins'].rows[1];
+  row[1] = new Date(Date.now() - 3 * 864e5).toISOString(); // created 3 days ago
+  assert.equal(g.call('purgeOld'), 1);
+  assert.equal(row[4], '');
+  assert.equal(row[8], '');
+  assert.ok(row[24]);
+});

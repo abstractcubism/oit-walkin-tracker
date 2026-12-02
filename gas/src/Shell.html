@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; height: 100%; background: #f4f1ec; overflow: hidden; }
+  #page { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; display: block; background: #f4f1ec; }
+  #loading { position: fixed; inset: 0; display: grid; place-items: center; font: 500 18px "IBM Plex Sans", system-ui, sans-serif; color: #5f6a72; }
+  #loading.gone { display: none; }
+</style>
+</head>
+<body>
+<div id="loading" role="status">Loading…</div>
+<iframe id="page" title="OIT Walk-ins"></iframe>
+<script>
+// The shell: holds the Apps Script connection and shows one page at a time in the frame below.
+// Pages are the same files as the Node version; a small shim in each one sends its
+// fetch('/api/...') calls and link clicks here.
+(function () {
+  var frame = document.getElementById('page');
+  var loading = document.getElementById('loading');
+  var cache = {};
+  var KEYS = { kiosk: 'walkin.kiosk', tv: 'walkin.tv' };
+
+  function store(k, v) {
+    try { if (v) localStorage.setItem(KEYS[k], v); else localStorage.removeItem(KEYS[k]); } catch (e) {}
+  }
+  function stored(k) { try { return localStorage.getItem(KEYS[k]) || ''; } catch (e) { return ''; } }
+  // An iPad or TV keeps its link in this browser, and in the page address too, so a Home Screen
+  // shortcut or bookmark still works if the browser clears its storage.
+  var tokens = { kiosk: stored('kiosk'), tv: stored('tv') };
+
+  function run(fn, args) {
+    return new Promise(function (resolve, reject) {
+      var r = google.script.run.withSuccessHandler(resolve).withFailureHandler(function (e) { reject(e || new Error('Network error')); });
+      r[fn].apply(r, args);
+    });
+  }
+
+  var PAGES = { '/setup': 'setup', '/kiosk': 'kiosk', '/tv': 'tv', '/dashboard': 'dashboard', '/reports': 'reports', '/admin': 'admin' };
+  function pageFor(path) {
+    if (/^\/w\/\d+$/.test(path)) return 'walkin';
+    return PAGES[path] || null;
+  }
+
+  // Turn a link like "/w/12" or "/login?next=/setup" into a page in this frame.
+  function resolve(url) {
+    var u = String(url || '/');
+    var i = u.indexOf('?');
+    var path = i < 0 ? u : u.slice(0, i);
+    var search = i < 0 ? '' : u.slice(i);
+    if (path === '/login') {
+      // Google already signed them in, so the sign-in page just continues to where it was going.
+      var next = new URLSearchParams(search).get('next');
+      return resolve(next && next.charAt(0) === '/' && next.indexOf('/login') !== 0 ? next : '/setup');
+    }
+    if (path === '/' || !pageFor(path)) {
+      path = tokens.kiosk ? '/kiosk' : tokens.tv ? '/tv' : '/setup';
+      search = '';
+    }
+    return { path: path, search: search, name: pageFor(path) };
+  }
+
+  var host = window.WALKIN_HOST = { path: '/', search: '' };
+  var seq = 0;
+
+  function show(url, how) {
+    var r = resolve(url);
+    var my = ++seq;
+    host.path = r.path;
+    host.search = r.search;
+    var params = { p: r.path + r.search };
+    if (r.path === '/kiosk' && tokens.kiosk) params.k = tokens.kiosk;
+    if (r.path === '/tv' && tokens.tv) params.t = tokens.tv;
+    if (how === 'push') google.script.history.push(null, params);
+    else if (how === 'replace') google.script.history.replace(null, params);
+    loading.classList.remove('gone');
+    var html = cache[r.name] ? Promise.resolve(cache[r.name]) : run('page', [r.name]);
+    html.then(function (h) {
+      cache[r.name] = h;
+      if (my !== seq) return;
+      frame.onload = function () {
+        loading.classList.add('gone');
+        try { frame.title = frame.contentDocument.title || 'OIT Walk-ins'; } catch (e) {}
+        frame.focus();
+      };
+      frame.srcdoc = h;
+    }).catch(function () {
+      loading.textContent = 'Could not load the page. Check the connection and reload.';
+    });
+  }
+
+  host.go = function (url) { show(url, 'push'); };
+  host.reload = function () { show(host.path + host.search, null); };
+  // Signs out of Google in this browser, so the next person signs in with their own account.
+  host.signOut = function () {
+    if (window.WALKIN_DEV) { window.top.location.href = '/signed-out'; return; }
+    window.open('https://accounts.google.com/Logout', '_top');
+  };
+
+  // fetch() look-alike for the pages: same paths and bodies as the Node server's API.
+  host.fetch = function (path, opts) {
+    opts = opts || {};
+    var method = (opts.method || 'GET').toUpperCase();
+    var body = opts.body ? JSON.parse(opts.body) : undefined;
+    return run('apiCall', [method, String(path), body, tokens]).then(function (res) {
+      if (res.device) {
+        tokens[res.device.slot] = res.device.token || '';
+        store(res.device.slot, res.device.token);
+      }
+      var payload = res.text != null ? res.text : JSON.stringify(res.body || {});
+      return {
+        status: res.status, ok: res.status >= 200 && res.status < 300, raw: res,
+        json: function () { return Promise.resolve(res.body || {}); },
+        text: function () { return Promise.resolve(payload); },
+      };
+    });
+  };
+
+  // The CSV export link: fetch it and save it as a file.
+  host.download = function (path) {
+    host.fetch(path).then(function (r) {
+      if (!r.ok) throw new Error('Export failed');
+      var blob = new Blob([r.raw.text], { type: (r.raw.contentType || 'text/plain') + ';charset=utf-8' });
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = r.raw.filename || 'export.csv';
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+    }).catch(function (e) { alert(e.message); });
+  };
+
+  google.script.history.setChangeHandler(function (e) {
+    show((e.location.parameter && e.location.parameter.p) || '/', null);
+  });
+
+  google.script.url.getLocation(function (loc) {
+    var p = loc.parameter || {};
+    // A bookmarked iPad or TV link brings its token with it.
+    if (p.k && !tokens.kiosk) { tokens.kiosk = p.k; store('kiosk', p.k); }
+    if (p.t && !tokens.tv) { tokens.tv = p.t; store('tv', p.t); }
+    show(p.p || '/', 'replace');
+  });
+})();
+</script>
+</body>
+</html>
