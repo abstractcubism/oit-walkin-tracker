@@ -24,29 +24,38 @@ function doGet(e) {
     .addMetaTag('viewport', 'width=device-width, initial-scale=1, viewport-fit=cover');
 }
 
-// Sent with the first load, so moving between pages needs no trip to the server: every page's
-// HTML, who is signed in (for a browser that isn't an iPad or TV, which the shell checks), and
-// for people on the list the locations and the last day of walk-ins, so the queue shows with no
-// further trip either. Escaped so it can sit inside a <script> tag.
+// Sent with the first load: every page's HTML, so moving between pages needs no trip to the
+// server. It doesn't touch the Sheet, so the page shows as soon as Google starts the script.
+// Escaped so it can sit inside a <script> tag.
 function bootJson() {
   const t0 = Date.now();
-  Db.resetCache();
   const pages = {};
   PAGES.forEach((n) => { pages[n] = page(n); });
-  let me = null;
-  let locations = null;
-  let walkins = null;
+  console.log('doGet ' + (Date.now() - t0) + ' ms');
+  return JSON.stringify({ pages }).replace(/</g, '\\u003c');
+}
+
+// Asked for once, right after the page shows: who is signed in, the locations, and the last day
+// of walk-ins (for the queue), in one trip instead of three.
+function bootData(tokens) {
+  const t0 = Date.now();
+  Db.resetCache();
   try {
-    const ctx = callerContext({});
-    me = routeApi('GET', '/api/me', null, ctx);
+    const ctx = callerContext(tokens || {});
+    const me = routeApi('GET', '/api/me', null, ctx);
+    let locations = null;
+    let walkins = null;
     if (me.status === 200) {
       locations = routeApi('GET', '/api/locations', null, ctx);
-      walkins = routeApi('GET', '/api/walkins', null, ctx); // newest day, plus anything still open
-      walkins.at = new Date().toISOString();
+      if (ctx.user) {
+        walkins = routeApi('GET', '/api/walkins', null, ctx); // newest day, plus anything still open
+        walkins.at = new Date().toISOString();
+      }
     }
-  } catch (err) { console.error(err); }
-  console.log('doGet ' + (Date.now() - t0) + ' ms');
-  return JSON.stringify({ pages, me, locations, walkins }).replace(/</g, '\\u003c');
+    return { me, locations, walkins };
+  } finally {
+    console.log('bootData ' + (Date.now() - t0) + ' ms');
+  }
 }
 
 // One page's HTML. Only the known pages, so nothing else in the project can be read this way.

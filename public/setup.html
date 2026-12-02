@@ -83,34 +83,17 @@
   const $ = (id) => document.getElementById(id);
   $('qIcon').replaceWith(icon('arrow-right'));
   $('brand').replaceWith(brandMark());
-  const locsReq = api('/api/locations'); // at the same time as /api/me
+  // Nothing here waits for the server: the locations and who's signed in are drawn from what this
+  // browser saw last time, then updated when the server answers.
+  const locsReq = api('/api/locations');
   locsReq.catch(() => {});
-  const me = await api('/api/me');
-  $('who').textContent = me.name || me.email;
-  $('out').onclick = async () => { await api('/api/auth/logout', {}); location.href = '/login'; };
+  const meReq = api('/api/me');
+  const knownMe = rememberedMe();
+  if (knownMe) $('who').textContent = knownMe.name || knownMe.email;
+  $('out').onclick = async () => { rememberMe(null); await api('/api/auth/logout', {}); location.href = '/login'; };
 
-  if (me.device) {
-    $('linked').classList.remove('hidden');
-    $('linkedText').textContent = `This iPad is checking in walk-ins at ${me.device.location}.`;
-    $('unlink').onclick = async () => {
-      if (!confirm('Unlink this iPad? Check-in stops working here until it is set up again.')) return;
-      await api('/api/kiosk/unlink', {});
-      location.reload();
-    };
-  }
-
-  if (me.display) {
-    $('linkedTv').classList.remove('hidden');
-    $('linkedTvText').textContent = `This screen is showing the ${me.display.location} queue.`;
-    $('unlinkTv').onclick = async () => {
-      if (!confirm('Unlink this screen? The queue stops showing here until it is set up again.')) return;
-      await api('/api/tv/unlink', {});
-      location.reload();
-    };
-  }
-
-  // iPad check-in or TV queue screen. Picking a location links this device as whichever is chosen.
-  let mode = new URLSearchParams(location.search).get('as') === 'tv' || (me.display && !me.device) ? 'tv' : 'kiosk';
+  let me = knownMe || {};
+  let mode = new URLSearchParams(location.search).get('as') === 'tv' ? 'tv' : 'kiosk';
   const setMode = (m) => {
     mode = m;
     $('modeKiosk').setAttribute('aria-pressed', String(m === 'kiosk'));
@@ -120,20 +103,54 @@
   $('modeKiosk').onclick = () => setMode('kiosk');
   $('modeTv').onclick = () => setMode('tv');
 
-  const locs = await locsReq;
-  const byCampus = {};
-  locs.forEach((l) => (byCampus[l.campus] = byCampus[l.campus] || []).push(l));
-  $('campuses').replaceChildren(...Object.entries(byCampus).map(([campus, list]) => el('section', { class: 'campus' },
-    el('h2', {}, campus),
-    el('div', { class: 'grid' }, list.map((l) => el('button', {
-      class: 'loc', 'data-name': l.name,
-      onclick: async () => {
-        try {
-          await api(mode === 'tv' ? '/api/tv/setup' : '/api/kiosk/setup', { location_id: l.id });
-          location.href = mode === 'tv' ? '/tv' : '/kiosk';
-        } catch (e) { $('err').textContent = e.message; }
-      },
-    }, l.name, el('span', { class: 'bottom' }, el('span', { class: 'now' }, 'Current'), icon('arrow-right'))))))));
+  // iPad check-in or TV queue screen. Picking a location links this device as whichever is chosen.
+  const LOCS_KEY = 'walkin.locations';
+  const drawLocations = (locs) => {
+    const byCampus = {};
+    locs.forEach((l) => (byCampus[l.campus] = byCampus[l.campus] || []).push(l));
+    $('campuses').replaceChildren(...Object.entries(byCampus).map(([campus, list]) => el('section', { class: 'campus' },
+      el('h2', {}, campus),
+      el('div', { class: 'grid' }, list.map((l) => el('button', {
+        class: 'loc', 'data-name': l.name,
+        onclick: async () => {
+          try {
+            await api(mode === 'tv' ? '/api/tv/setup' : '/api/kiosk/setup', { location_id: l.id });
+            location.href = mode === 'tv' ? '/tv' : '/kiosk';
+          } catch (e) { $('err').textContent = e.message; }
+        },
+      }, l.name, el('span', { class: 'bottom' }, el('span', { class: 'now' }, 'Current'), icon('arrow-right'))))))));
+    setMode(mode);
+  };
+  let shown = '';
+  try { shown = localStorage.getItem(LOCS_KEY) || ''; if (shown) drawLocations(JSON.parse(shown)); } catch { shown = ''; }
+  locsReq.then((locs) => {
+    const s = JSON.stringify(locs.map((l) => ({ id: l.id, name: l.name, campus: l.campus })));
+    try { localStorage.setItem(LOCS_KEY, s); } catch {}
+    if (s !== shown) drawLocations(JSON.parse(s));
+  }, (e) => { if (!shown) $('err').textContent = e.message; });
+
+  me = await meReq;
+  rememberMe(me);
+  $('who').textContent = me.name || me.email;
+  if (me.device) {
+    $('linked').classList.remove('hidden');
+    $('linkedText').textContent = `This iPad is checking in walk-ins at ${me.device.location}.`;
+    $('unlink').onclick = async () => {
+      if (!confirm('Unlink this iPad? Check-in stops working here until it is set up again.')) return;
+      await api('/api/kiosk/unlink', {});
+      location.reload();
+    };
+  }
+  if (me.display) {
+    $('linkedTv').classList.remove('hidden');
+    $('linkedTvText').textContent = `This screen is showing the ${me.display.location} queue.`;
+    $('unlinkTv').onclick = async () => {
+      if (!confirm('Unlink this screen? The queue stops showing here until it is set up again.')) return;
+      await api('/api/tv/unlink', {});
+      location.reload();
+    };
+  }
+  if (me.display && !me.device && !new URLSearchParams(location.search).get('as')) mode = 'tv';
   setMode(mode);
 })();
 </script>

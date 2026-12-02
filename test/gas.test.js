@@ -217,12 +217,16 @@ test('speed: the queue is served from the shared cache, and changes show up righ
   assert.equal(reads, 0, 'a second screen polling the queue reads nothing from the Sheet');
   g.as(CONSULTANT).api('POST', '/api/walkins/1/claim', {});
   assert.equal(g.as(ADMIN).api('GET', '/api/walkins?view=open').body[0].status, 'claimed', 'no stale cache after a change');
-  // The first load brings every page and who's signed in.
+  // The first load brings every page and doesn't touch the Sheet.
+  reads = 0;
   const boot = JSON.parse(g.as(ADMIN).call('bootJson'));
   assert.equal(Object.keys(boot.pages).length, 7);
-  assert.equal(boot.me.body.email, ADMIN);
-  assert.equal(boot.locations.status, 200, 'locations come with the page');
-  assert.ok(Array.isArray(boot.walkins.body), 'so does the last day of walk-ins');
+  assert.equal(reads, 0, 'the page shows without waiting on the Sheet');
+  // Then one call brings who's signed in, the locations and the last day of walk-ins.
+  const d = g.as(ADMIN).call('bootData', {});
+  assert.equal(d.me.body.email, ADMIN);
+  assert.equal(d.locations.status, 200);
+  assert.ok(Array.isArray(d.walkins.body));
   assert.doesNotMatch(g.call('bootJson'), /<\/script/i, 'safe inside a script tag');
 });
 

@@ -26,7 +26,7 @@ function start(port = PORT) {
   window.google = { script: {
     run: (function make(ok, fail) {
       var o = { withSuccessHandler: function (f) { return make(f, fail); }, withFailureHandler: function (f) { return make(ok, f); } };
-      ['apiCall', 'page'].forEach(function (fn) {
+      ['apiCall', 'page', 'bootData'].forEach(function (fn) {
         o[fn] = function () {
           fetch('/rpc', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ fn: fn, args: [].slice.call(arguments) }) })
             .then(function (r) { return r.json(); })
@@ -71,7 +71,7 @@ function start(port = PORT) {
         const { fn, args } = JSON.parse(body);
         let out;
         try {
-          if (!['apiCall', 'page'].includes(fn)) throw new Error('Unknown function');
+          if (!['apiCall', 'page', 'bootData'].includes(fn)) throw new Error('Unknown function');
           out = { result: gas.as(email).call(fn, ...args) };
         } catch (e) { out = { error: e.message }; }
         res.writeHead(200, { 'Content-Type': 'application/json' });
