@@ -231,14 +231,14 @@ const ROUTES = {
       const parts = String(w.name || '').trim().split(/\s+/).filter(Boolean);
       return parts.length > 1 ? `${parts[0]} ${parts[parts.length - 1][0].toUpperCase()}.` : parts[0] || 'Guest';
     };
-    const tvDesc = (s) => {
-      s = String(s || '').replace(/\s+/g, ' ').trim();
-      return s.length > 60 ? s.slice(0, 58).replace(/\s+\S*$/, '') + '…' : s;
+    // Consultant's first name only. Never their NetID or email: with no name on file, '' ("a consultant").
+    const by = (w) => {
+      const u = w.claimed_by && Db.find('users', (x) => x.email === w.claimed_by);
+      return String((u && u.name) || '').trim().split(/\s+/)[0] || '';
     };
-    const by = (w) => String(userName(w.claimed_by) || '').trim().split(/[\s@.]+/)[0];
     const callingSince = Date.now() - appConfig().tvCallingMinutes * 60e3;
     const claimed = rows.filter((w) => w.status === 'claimed').sort((a, b) => b.claimed_at.localeCompare(a.claimed_at));
-    const pick = (w) => ({ id: w.id, who: tvWho(w), issue: w.issue_type || 'Something else', desc: tvDesc(w.description), at: w.created_at });
+    const pick = (w) => ({ id: w.id, who: tvWho(w), issue: w.issue_type || 'Something else', at: w.created_at });
     touchDevice(d.id);
     return ok({
       location: d.location_name,
