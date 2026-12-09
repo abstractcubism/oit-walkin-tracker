@@ -45,11 +45,18 @@ function qrSvg(url) {
 }
 
 // Who is calling: the signed-in Google user (staff pages), and the iPad or TV link stored in this browser.
+// Each part is only looked up when a route asks for it, so the iPad and TV screens never read
+// the consultant list, and staff pages never look up device links they don't use.
 function callerContext(tokens) {
   const email = String(Session.getActiveUser().getEmail() || '').toLowerCase();
-  let user = null;
-  if (email) {
-    user = Db.find('users', (u) => u.email === email);
+  const ctx = { email };
+  const lazy = (name, fn) => Object.defineProperty(ctx, name, {
+    enumerable: true, configurable: true,
+    get() { const v = fn(); Object.defineProperty(ctx, name, { value: v, enumerable: true }); return v; },
+  });
+  lazy('user', () => {
+    if (!email) return null;
+    let user = Db.find('users', (u) => u.email === email);
     if (appConfig().adminEmails.indexOf(email) >= 0 && (!user || user.role !== 'admin' || !user.active)) {
       user = Db.locked(() => {
         const u = Db.find('users', (x) => x.email === email);
@@ -64,7 +71,8 @@ function callerContext(tokens) {
       user = Object.assign({}, user, { realRole: user.role });
       if (user.role === 'admin' && (viewAs === 'consultant' || viewAs === 'supervisor')) user.role = viewAs;
     }
-  }
+    return user;
+  });
   const device = (kind) => {
     const t = tokens && tokens[kind === 'kiosk' ? 'kiosk' : 'tv'];
     if (!t) return null;
@@ -74,7 +82,9 @@ function callerContext(tokens) {
     const loc = Db.byId('locations', d.location_id);
     return Object.assign({}, d, { location_name: loc ? loc.name : '' });
   };
-  return { email, user, device: device('kiosk'), display: device('display') };
+  lazy('device', () => device('kiosk'));
+  lazy('display', () => device('display'));
+  return ctx;
 }
 
 const ok = (body) => ({ status: 200, body: body === undefined ? { ok: true } : body });
@@ -135,21 +145,7 @@ const ROUTES = {
 
   'GET kiosk/info': ['device', ({ ctx }) => {
     touchDevice(ctx.device.id);
-    const c = consentSettings();
-    const rows = Db.read('issues').filter((r) => r.active).sort((a, b) => (a.sort || 0) - (b.sort || 0) || a.label.localeCompare(b.label));
-    return ok({
-      location: ctx.device.location_name,
-      minDescription: MIN_DESCRIPTION,
-      minOther: MIN_OTHER,
-      consent: c.on ? { text: c.text, url: c.url || null, qr: c.url ? qrSvg(c.url) : null } : null,
-      issues: rows.map((r) => {
-        const options = parseOptionsList(r.options);
-        const optionHelp = {};
-        const oh = parseOptionHelpMap(r.option_help, options);
-        Object.keys(oh).forEach((o) => { optionHelp[o] = Object.assign({}, oh[o], { qr: qrSvg(oh[o].url) }); });
-        return { label: r.label, options, help: r.help_url ? { url: r.help_url, title: r.help_title || '', qr: qrSvg(r.help_url) } : null, optionHelp };
-      }),
-    });
+    return ok(Object.assign({ location: ctx.device.location_name }, kioskForm()));
   }],
 
   'POST kiosk/walkins': ['device', ({ body, ctx }) => {
@@ -429,6 +425,32 @@ const ROUTES = {
     return ok();
   }],
 };
+
+// The iPad form: issue buttons, self-help QR codes and the permission form. The same for every
+// iPad, and it only changes when an admin edits the issue buttons or the form, so it's built once
+// and kept in the shared cache (one cache trip instead of the tabs plus a trip per QR code).
+function kioskForm() {
+  const c = CacheService.getScriptCache();
+  const key = `kform:${Db.version('issues')}:${Db.version('settings')}`;
+  const hit = c.get(key);
+  if (hit) return JSON.parse(hit);
+  const consent = consentSettings();
+  const rows = Db.read('issues').filter((r) => r.active).sort((a, b) => (a.sort || 0) - (b.sort || 0) || a.label.localeCompare(b.label));
+  const form = {
+    minDescription: MIN_DESCRIPTION,
+    minOther: MIN_OTHER,
+    consent: consent.on ? { text: consent.text, url: consent.url || null, qr: consent.url ? qrSvg(consent.url) : null } : null,
+    issues: rows.map((r) => {
+      const options = parseOptionsList(r.options);
+      const optionHelp = {};
+      const oh = parseOptionHelpMap(r.option_help, options);
+      Object.keys(oh).forEach((o) => { optionHelp[o] = Object.assign({}, oh[o], { qr: qrSvg(oh[o].url) }); });
+      return { label: r.label, options, help: r.help_url ? { url: r.help_url, title: r.help_title || '', qr: qrSvg(r.help_url) } : null, optionHelp };
+    }),
+  };
+  try { c.put(key, JSON.stringify(form), CACHE_SECONDS); } catch (e) { /* too big for one entry: build it each time */ }
+  return form;
+}
 
 function strip(r) {
   const o = {};

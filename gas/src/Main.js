@@ -43,27 +43,45 @@ function bootJson() {
   return JSON.stringify({ pages, shared }).replace(/<\//g, '<\\/').replace(/<!--/g, '<\\u0021--');
 }
 
-// Asked for once, right after the page shows: who is signed in, the locations, and the last day
-// of walk-ins (for the queue), in one trip instead of three.
-function bootData(tokens) {
+// Asked for once, right after the page shows, with only what the opening page needs, in one
+// trip instead of several. The iPad and TV screens need none of it (they ask for their own form or
+// queue), so the shell doesn't call this for them. page: the page being opened ('dashboard', ...).
+const BOOT_NEEDS = {
+  setup: ['me', 'locations'], dashboard: ['me', 'locations', 'walkins'], walkin: ['me'],
+  reports: ['me', 'locations'], admin: ['me'],
+};
+function bootData(tokens, page) {
   const t0 = Date.now();
   Db.resetCache();
   try {
+    const needs = BOOT_NEEDS[page] || ['me', 'locations', 'walkins']; // older shells send no page
     const ctx = callerContext(tokens || {});
+    Db.prime(primeFor(needs.indexOf('walkins') >= 0 ? '/api/walkins' : '/api/me'));
     const me = routeApi('GET', '/api/me', null, ctx);
     let locations = null;
     let walkins = null;
     if (me.status === 200) {
-      locations = routeApi('GET', '/api/locations', null, ctx);
-      if (ctx.user) {
+      if (needs.indexOf('locations') >= 0) locations = routeApi('GET', '/api/locations', null, ctx);
+      // (A browser that is also an iPad or TV asks for the queue itself; see the shell.)
+      if (needs.indexOf('walkins') >= 0 && !(tokens && (tokens.kiosk || tokens.tv))) {
         walkins = routeApi('GET', '/api/walkins', null, ctx); // newest day, plus anything still open
         walkins.at = new Date().toISOString();
       }
     }
     return { me, locations, walkins };
   } finally {
-    console.log('bootData ' + (Date.now() - t0) + ' ms');
+    console.log('bootData ' + (page || '') + ' ' + (Date.now() - t0) + ' ms');
   }
+}
+
+// The tabs a request will look at, fetched from the shared cache in one go (see Db.prime).
+// The small tabs are cheap to bring along; the walk-ins only for the routes that show them.
+const SMALL_TABS = ['users', 'locations', 'issues', 'devices', 'settings'];
+function primeFor(path) {
+  const p = String(path).split('?')[0];
+  if (/^\/api\/walkins\/\d+$/.test(p)) return SMALL_TABS.concat(['walkins:' + RECENT_ROWS, 'events:3000']);
+  if (/^\/api\/(walkins|tv\/queue)/.test(p)) return SMALL_TABS.concat(['walkins:' + RECENT_ROWS]);
+  return SMALL_TABS;
 }
 
 // One page's HTML. Only the known pages, so nothing else in the project can be read this way.
@@ -79,6 +97,8 @@ function apiCall(method, path, body, tokens) {
   const t0 = Date.now();
   Db.resetCache();
   try {
+    // Changes re-read what they touch inside the lock, so they only bring the small tabs along.
+    Db.prime(String(method || 'GET').toUpperCase() === 'GET' ? primeFor(path) : SMALL_TABS);
     return routeApi(String(method || 'GET').toUpperCase(), String(path), body, callerContext(tokens || {}));
   } catch (err) {
     console.error(err && err.stack ? err.stack : err);
@@ -96,6 +116,7 @@ function warm() {
   ['users', 'locations', 'issues', 'devices', 'settings'].forEach((n) => Db.read(n));
   Db.read('walkins', RECENT_ROWS);
   Db.read('events', 3000);
+  kioskForm(); // the iPad form, so an iPad waking up gets it from the cache
 }
 
 function doPost(e) {

@@ -225,11 +225,55 @@ test('speed: the queue is served from the shared cache, and changes show up righ
   assert.equal(Object.keys(boot.pages).length, 7);
   assert.equal(reads, 0, 'the page shows without waiting on the Sheet');
   // Then one call brings who's signed in, the locations and the last day of walk-ins.
-  const d = g.as(ADMIN).call('bootData', {});
+  const d = g.as(ADMIN).call('bootData', {}, 'dashboard');
   assert.equal(d.me.body.email, ADMIN);
   assert.equal(d.locations.status, 200);
   assert.ok(Array.isArray(d.walkins.body));
   assert.doesNotMatch(g.call('bootJson'), /<\/script/i, 'safe inside a script tag');
+  // Pages that don't show the queue don't get the walk-ins.
+  const s = g.as(ADMIN).call('bootData', {}, 'setup');
+  assert.equal(s.me.status, 200);
+  assert.equal(s.locations.status, 200);
+  assert.equal(s.walkins, null);
+  assert.equal(g.as(ADMIN).call('bootData', {}, 'admin').locations, null);
+});
+
+test('speed: the iPad and TV screens don\'t touch the Sheet once the cache is warm', () => {
+  const { g, kiosk } = fresh();
+  g.as(ADMIN);
+  const tv = g.api('POST', '/api/tv/setup', { location_id: 1 }).device.token;
+  g.call('warm');
+  g.api('GET', '/api/kiosk/info', null, { kiosk }); // marks the iPad as seen (a write, at most every 10 min)
+  g.api('GET', '/api/tv/queue', null, { tv });
+  g.api('GET', '/api/kiosk/info', null, { kiosk }); // re-fills the cache after those writes
+  let reads = 0;
+  const tabs = new Set();
+  for (const sh of Object.values(g.book.sheets)) {
+    const orig = sh.getRange;
+    sh.getRange = (...a) => { reads++; tabs.add(sh.getName()); return orig(...a); };
+  }
+  g.state.cacheTrips = 0;
+  const info = g.api('GET', '/api/kiosk/info', null, { kiosk });
+  assert.equal(info.status, 200);
+  assert.ok(info.body.issues.length && info.body.issues.find((i) => i.help).help.qr.startsWith('<svg'));
+  assert.equal(reads, 0, 'the iPad form comes from the cache');
+  assert.ok(g.state.cacheTrips <= 4, `the iPad form takes a few cache trips, not one per tab and QR code (${g.state.cacheTrips})`);
+  g.state.cacheTrips = 0;
+  assert.equal(g.api('GET', '/api/tv/queue', null, { tv }).status, 200);
+  assert.equal(reads, 0, `the TV queue comes from the cache (${[...tabs]})`);
+  assert.ok(g.state.cacheTrips <= 4, `the TV queue takes a few cache trips (${g.state.cacheTrips})`);
+  // Even with someone signed in to Google on the iPad, the consultant list isn't looked at.
+  g.state.cacheTrips = 0;
+  g.as(CONSULTANT).api('GET', '/api/kiosk/info', null, { kiosk });
+  assert.equal(reads, 0);
+
+  // A changed issue button shows on the iPad right away.
+  g.as(ADMIN).api('POST', '/api/admin/issues', { label: 'Email', sort: 5 });
+  assert.equal(g.api('GET', '/api/kiosk/info', null, { kiosk }).body.issues[0].label, 'Email');
+  // And a changed permission form too.
+  const consent = g.api('GET', '/api/admin').body.consent;
+  g.api('POST', '/api/admin/consent', { on: false, url: consent.url, text: consent.text });
+  assert.equal(g.api('GET', '/api/kiosk/info', null, { kiosk }).body.consent, null);
 });
 
 test('tabs grow past their first 1,000 rows', () => {
