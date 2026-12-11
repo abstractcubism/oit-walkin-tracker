@@ -171,18 +171,25 @@ function drawTabs() {
       onclick: () => { loc = id; try { localStorage.setItem(PREF, id); } catch {} drawTabs(); load(); } }, name)));
 }
 
-async function load() {
-  // Dates are local; the range covers whole days.
+// The report's question, from the date boxes and the location tab. Dates are local; the range
+// covers whole days.
+function query() {
   const first = new Date($('from').value + 'T00:00');
   const last = new Date($('to').value + 'T00:00');
   const to = new Date(last); to.setDate(to.getDate() + 1);
   const q = new URLSearchParams({ from: first.toISOString(), to: to.toISOString() });
   if (loc) q.set('location', loc);
+  return { first, last, q };
+}
+
+// early: a report already asked for with this same question (see the start of the page).
+async function load(early) {
+  const { first, last, q } = query();
   $('csv').href = '/api/reports/export.csv?' + q;
   const here = locs.find((l) => String(l.id) === loc);
   $('scope').textContent = here ? here.name : 'All locations';
   $('byLocationCard').classList.toggle('hidden', !!here); // one location: nothing to compare
-  const r = await api('/api/reports?' + q);
+  const r = await (early && early.q === String(q) ? early.answer : api('/api/reports?' + q));
   const t = r.totals;
   $('stats').replaceChildren(
     el('div', { class: 'stat red' }, el('b', {}, t.total || 0), 'walk-ins'),
@@ -210,13 +217,22 @@ async function load() {
 }
 
 (async () => {
+  $('from').value = presetFrom(PRESETS[1][1]); // past week
+  $('to').value = ymd(new Date());
+  // Ask for the report for the last location shown at the same time as who's signed in and the
+  // locations, not after. (First visit picks a location from the list, so it waits for that.)
+  let early = null;
+  let seen = false; try { seen = localStorage.getItem(PREF) !== null; } catch {}
+  if (loc || seen) {
+    const q = String(query().q);
+    early = { q, answer: api('/api/reports?' + q) };
+    early.answer.catch(() => {});
+  }
   const me = await staffNav('/reports');
   if (!isSupervisor(me.role)) {
     document.querySelector('main').replaceChildren(el('p', { class: 'card' }, 'Reports are for supervisors and admins.'));
     return;
   }
-  $('from').value = presetFrom(PRESETS[1][1]); // past week
-  $('to').value = ymd(new Date());
   drawPresets(); markPreset();
   $('from').oninput = $('to').oninput = markPreset;
   $('f').onsubmit = (e) => { e.preventDefault(); load(); };
@@ -225,7 +241,7 @@ async function load() {
   let firstVisit = true; try { firstVisit = localStorage.getItem(PREF) === null; } catch {}
   if (!loc && firstVisit && locs.length) loc = String(locs[0].id);
   drawTabs();
-  load();
+  load(early);
 })();
 </script>
 </body>
