@@ -69,9 +69,13 @@ h3, h2.h3 { font-size: 1.05rem; }
 .brandmark .brand-text { font-weight: 700; font-size: 1.05rem; letter-spacing: .01em; color: var(--black); line-height: 36px; white-space: nowrap; }
 
 /* top bar: white, so the red-and-black Rutgers R sits on its preferred background */
-.topbar { background: var(--white); color: var(--ink); display: flex; align-items: center; gap: 4px; padding: 0 20px; min-height: 64px; border-bottom: 3px solid var(--scarlet); position: sticky; top: 0; z-index: 5; }
-.topbar .brand { display: flex; align-items: center; margin-right: auto; padding: 0 9px 0 0; }
+.topbar { background: var(--white); color: var(--ink); display: flex; align-items: center; gap: 4px; padding: 0 20px; min-height: 64px; border-bottom: 3px solid var(--scarlet); }
+/* The whole staff header stays at the top while a long page (like Admin) scrolls. */
+header.staff { position: sticky; top: 0; z-index: 5; }
+html:has(header.staff) { scroll-padding-top: 80px; }
+.topbar .brand { text-decoration: none; display: flex; align-items: center; margin-right: auto; padding: 0 9px 0 0; }
 .topbar a.nav { color: var(--ink); text-decoration: none; font-weight: 500; padding: 0 12px; min-height: 44px; display: inline-flex; align-items: center; border-bottom: 3px solid transparent; }
+.topbar a.nav .icon { width: 18px; height: 18px; margin-right: 6px; }
 .topbar a.nav:hover { color: var(--black); border-bottom-color: var(--gray); }
 .topbar a.nav[aria-current="page"] { font-weight: 700; color: var(--black); border-bottom-color: var(--black); }
 .topbar .view-as { margin-left: 8px; font-size: .85rem; min-height: 36px; padding: 4px 8px; width: auto; }
