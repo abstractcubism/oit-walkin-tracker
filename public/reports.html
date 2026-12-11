@@ -34,6 +34,13 @@
   .chart-key span::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 6px; background: var(--scarlet); vertical-align: -1px; }
   .chart-key span.we::before { background: var(--dark-gray); }
 
+  /* Quick date ranges: one joined row of buttons, the chosen one filled black */
+  .presets { display: flex; flex-wrap: wrap; margin: -6px 0 18px; }
+  .presets button { padding: 8px 13px; margin-left: -1px; }
+  .presets button:first-child { margin-left: 0; }
+  .presets button:hover, .presets button:focus-visible { position: relative; z-index: 1; }
+  .presets button[aria-pressed="true"] { background: var(--black); border-color: var(--black); color: var(--white); }
+
   @media (max-width: 760px) {
     .cols { grid-template-columns: 1fr; } .bar { grid-template-columns: 100px 1fr 34px; }
     .cols-chart, .cols-x { gap: 3px; } .cols-chart .n { font-size: .72rem; }
@@ -51,11 +58,12 @@
       <a class="btn" id="csv" download>Download CSV</a>
     </form>
   </div>
+  <div class="presets" id="presets" role="group" aria-label="Date range"></div>
   <div class="tabs" id="tabs" role="group" aria-label="Show location"><i class="skel inline skel-tab" aria-hidden="true"></i><i class="skel inline skel-tab" aria-hidden="true"></i><i class="skel inline skel-tab" aria-hidden="true"></i></div>
   <h2 class="sr-only" id="scope" aria-live="polite"></h2>
   <div class="stats" id="stats" role="status"><span class="sr-only">Loading reports</span><div class="stat gray" aria-hidden="true"><b><i class="skel" style="width:2.2em;height:.8em;margin:.15em 0"></i></b><i class="skel" style="width:70%;height:.7em"></i></div><div class="stat gray" aria-hidden="true"><b><i class="skel" style="width:2.2em;height:.8em;margin:.15em 0"></i></b><i class="skel" style="width:70%;height:.7em"></i></div><div class="stat gray" aria-hidden="true"><b><i class="skel" style="width:2.2em;height:.8em;margin:.15em 0"></i></b><i class="skel" style="width:70%;height:.7em"></i></div><div class="stat gray" aria-hidden="true"><b><i class="skel" style="width:2.2em;height:.8em;margin:.15em 0"></i></b><i class="skel" style="width:70%;height:.7em"></i></div><div class="stat gray" aria-hidden="true"><b><i class="skel" style="width:2.2em;height:.8em;margin:.15em 0"></i></b><i class="skel" style="width:70%;height:.7em"></i></div><div class="stat gray" aria-hidden="true"><b><i class="skel" style="width:2.2em;height:.8em;margin:.15em 0"></i></b><i class="skel" style="width:70%;height:.7em"></i></div></div>
   <div class="card">
-    <h2 class="h3">Walk-ins per day</h2>
+    <h2 class="h3" id="perDayH">Walk-ins per day</h2>
     <div id="perDay"><div class="skel-lines" aria-hidden="true"><i class="skel" aria-hidden="true"></i><i class="skel" aria-hidden="true"></i><i class="skel" aria-hidden="true"></i><i class="skel" aria-hidden="true"></i><i class="skel" aria-hidden="true"></i><i class="skel" aria-hidden="true"></i></div></div>
   </div>
   <div class="cols">
@@ -92,27 +100,69 @@ function bars(target, rows, extra) {
     el('span', {}, el('span', { class: 'sr-only' }, ': '), r.n))))] : [el('p', { class: 'muted' }, 'No data.')]));
 }
 
-// Vertical columns, one per day from "From" to "To", days with no walk-ins included.
+// Vertical columns from "From" to "To", empty ones included. Up to two months shows one
+// column per day; longer ranges show one per week (Monday first), and past about seven
+// months one per month, so the columns and their numbers stay readable.
 function perDay(counts, first, last) {
   const days = [];
   for (const d = new Date(first); d <= last; d.setDate(d.getDate() + 1)) days.push(new Date(d));
   if (!days.length) return $('perDay').replaceChildren(el('p', { class: 'muted' }, 'No data.'));
-  const max = Math.max(1, ...days.map((d) => counts[ymd(d)] || 0));
-  const every = Math.ceil(days.length / 14); // label at most about 14 days so the dates don't collide
-  const weekend = (d) => d.getDay() === 0 || d.getDay() === 6;
-  const full = (d) => d.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
+  const unit = days.length <= 62 ? 'day' : days.length <= 213 ? 'week' : 'month';
+  $('perDayH').textContent = 'Walk-ins per ' + unit;
+  const buckets = []; let cur = null;
+  days.forEach((d) => {
+    const key = unit === 'day' ? ymd(d)
+      : unit === 'month' ? `${d.getFullYear()}-${d.getMonth()}`
+      : ymd(new Date(d.getFullYear(), d.getMonth(), d.getDate() - (d.getDay() + 6) % 7));
+    if (!cur || cur.key !== key) buckets.push(cur = { key, start: d, n: 0 });
+    cur.n += counts[ymd(d)] || 0;
+  });
+  const max = Math.max(1, ...buckets.map((x) => x.n));
+  const every = Math.ceil(buckets.length / 14); // label at most about 14 columns so the dates don't collide
+  const weekend = (d) => unit === 'day' && (d.getDay() === 0 || d.getDay() === 6);
+  const md = (d) => `${d.getMonth() + 1}/${d.getDate()}`;
+  const full = (x) => unit === 'day' ? x.start.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' })
+    : unit === 'month' ? x.start.toLocaleDateString([], { month: 'long', year: 'numeric' })
+    : 'Week of ' + x.start.toLocaleDateString([], { month: 'long', day: 'numeric' });
+  const top = (x) => unit === 'day' ? x.start.toLocaleDateString([], { weekday: 'short' })
+    : unit === 'month' ? x.start.toLocaleDateString([], { month: 'short' }) : 'Wk of';
+  const bottom = (x) => unit === 'month' ? String(x.start.getFullYear()) : md(x.start);
+  const tight = buckets.length > 31 ? 'gap:1px' : '';
   $('perDay').replaceChildren(
-    el('ul', { class: 'cols-chart', role: 'list', style: days.length > 31 ? 'gap:1px' : '' }, days.map((d) => {
-      const n = counts[ymd(d)] || 0;
-      return el('li', { class: (n ? '' : 'zero ') + (weekend(d) ? 'weekend' : '') },
-        el('span', { class: 'sr-only' }, full(d) + ': '),
-        el('span', { class: 'n' }, n, el('span', { class: 'sr-only' }, n === 1 ? ' walk-in' : ' walk-ins')),
-        el('div', { class: 'col', 'aria-hidden': 'true', style: `height:${n ? Math.max(2, (n / max) * 100) : 1}%` }));
-    })),
-    el('ul', { class: 'cols-x' + (every > 1 ? ' thin' : ''), 'aria-hidden': 'true', style: days.length > 31 ? 'gap:1px' : '' }, days.map((d, i) =>
-      el('li', { class: i % every === 0 ? 'lbl' : '' },
-        el('b', {}, d.toLocaleDateString([], { weekday: 'short' })), `${d.getMonth() + 1}/${d.getDate()}`))),
-    el('div', { class: 'chart-key', 'aria-hidden': 'true' }, el('span', {}, 'Weekday'), el('span', { class: 'we' }, 'Weekend')));
+    el('ul', { class: 'cols-chart', role: 'list', style: tight }, buckets.map((x) =>
+      el('li', { class: (x.n ? '' : 'zero ') + (weekend(x.start) ? 'weekend' : '') },
+        el('span', { class: 'sr-only' }, full(x) + ': '),
+        el('span', { class: 'n' }, x.n, el('span', { class: 'sr-only' }, x.n === 1 ? ' walk-in' : ' walk-ins')),
+        el('div', { class: 'col', 'aria-hidden': 'true', style: `height:${x.n ? Math.max(2, (x.n / max) * 100) : 1}%` })))),
+    el('ul', { class: 'cols-x' + (every > 1 ? ' thin' : ''), 'aria-hidden': 'true', style: tight }, buckets.map((x, i) =>
+      el('li', { class: i % every === 0 ? 'lbl' : '' }, el('b', {}, top(x)), bottom(x)))),
+    ...(unit === 'day' ? [el('div', { class: 'chart-key', 'aria-hidden': 'true' }, el('span', {}, 'Weekday'), el('span', { class: 'we' }, 'Weekend'))] : []));
+}
+
+// Quick date ranges. Each ends today and counts today as its last day, like the default week.
+// Going back whole months keeps the day of the month (Dec 11 to Nov 11), or the month's last
+// day when it has fewer days (Mar 31 to Feb 28), then starts the day after.
+const monthsBack = (n) => (d) => {
+  const day = d.getDate(); d.setDate(1); d.setMonth(d.getMonth() - n);
+  d.setDate(Math.min(day, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()) + 1);
+};
+const PRESETS = [
+  ['Today', () => {}],
+  ['Past week', (d) => d.setDate(d.getDate() - 6)],
+  ['Past month', monthsBack(1)],
+  ['Past 3 months', monthsBack(3)],
+  ['Past year', monthsBack(12)],
+];
+const presetFrom = (fn) => { const d = new Date(); d.setHours(0, 0, 0, 0); fn(d); return ymd(d); };
+// The button whose range matches the From/To boxes shows as pressed; typed dates that match none press none.
+function markPreset() {
+  const today = ymd(new Date());
+  document.querySelectorAll('#presets button').forEach((b, i) =>
+    b.setAttribute('aria-pressed', String($('to').value === today && $('from').value === presetFrom(PRESETS[i][1]))));
+}
+function drawPresets() {
+  $('presets').replaceChildren(...PRESETS.map(([name, fn]) => el('button', { type: 'button', 'aria-pressed': 'false',
+    onclick: () => { $('from').value = presetFrom(fn); $('to').value = ymd(new Date()); markPreset(); load(); } }, name)));
 }
 
 function drawTabs() {
@@ -165,10 +215,10 @@ async function load() {
     document.querySelector('main').replaceChildren(el('p', { class: 'card' }, 'Reports are for supervisors and admins.'));
     return;
   }
-  const today = new Date();
-  const weekAgo = new Date(); weekAgo.setDate(today.getDate() - 6);
-  $('from').value = ymd(weekAgo);
-  $('to').value = ymd(today);
+  $('from').value = presetFrom(PRESETS[1][1]); // past week
+  $('to').value = ymd(new Date());
+  drawPresets(); markPreset();
+  $('from').oninput = $('to').oninput = markPreset;
   $('f').onsubmit = (e) => { e.preventDefault(); load(); };
   try { locs = await api('/api/locations'); } catch { locs = []; }
   if (loc && !locs.some((l) => String(l.id) === loc)) loc = locs.length ? String(locs[0].id) : '';
