@@ -233,13 +233,13 @@ let helpingIds = new Set();
 let lastCount = null;
 
 function rowFor(w, cls) {
-  const calling = !!w.by;
+  const calling = 'by' in w;
   const tag = calling ? el('span', { class: 'tag' }, icon('arrow-right'), 'Now calling')
     : cls === 'next' ? el('span', { class: 'tag' }, 'Up next') : null;
   return el('div', { class: 'row ' + cls, role: 'listitem', 'data-id': w.id }, tag,
     el('span', { class: 'who' + (/\s/.test(w.who) ? ' name' : '') }, w.who),
     el('span', { class: 'issue' }, icon(calling ? 'user-round' : iconFor(w.issue)),
-      el('div', {}, el('b', {}, calling ? `${w.by} is coming to find you` : w.issue), calling ? el('small', {}, w.issue) : w.desc ? el('small', {}, w.desc) : null)),
+      el('div', {}, el('b', {}, calling ? (w.by ? `${w.by} is coming to find you` : 'A consultant is on the way') : w.issue), calling ? el('small', {}, w.issue) : null)),
     el('span', { class: 'at' }, fmtTime(w.at)));
 }
 let callingIds = new Set();
@@ -289,7 +289,7 @@ function render(q) {
   $('helping').classList.toggle('dense', dense);
   $('helping').replaceChildren(...(h.length
     ? [...h.map((w) => el('div', { class: 'pair' + (!first && !helpingIds.has(w.id) ? ' called' : '') },
-        el('b', {}, w.who), el('span', {}, 'with ', el('em', {}, w.by)))),
+        el('b', {}, w.who), el('span', {}, 'with ', el('em', {}, w.by || 'a consultant')))),
       q.helping.length > h.length ? el('div', { class: 'more' }, `and ${q.helping.length - h.length} more`) : null].filter(Boolean)
     : [el('div', { class: 'none' }, 'Nobody right now')]));
   helpingIds = new Set(q.helping.map((w) => w.id));

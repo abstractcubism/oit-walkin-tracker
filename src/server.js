@@ -294,16 +294,12 @@ app.post('/api/tv/unlink', auth.requireUser, (req, res) => {
 });
 
 // What the waiting area sees: NetID (or first name + last initial for walk-ins without one),
-// the issue and a short bit of the description, and when they checked in. Never email.
+// the general issue, and when they checked in. Never email or the walk-in's own description.
 const TV_WINDOW_HOURS = 12; // ignore anything left open from an earlier day
 const tvWho = (w) => {
   if (w.netid) return w.netid;
   const parts = String(w.name || '').trim().split(/\s+/).filter(Boolean);
   return parts.length > 1 ? `${parts[0]} ${parts.at(-1)[0].toUpperCase()}.` : parts[0] || 'Guest';
-};
-const tvDesc = (s) => {
-  s = String(s || '').replace(/\s+/g, ' ').trim();
-  return s.length > 60 ? s.slice(0, 58).replace(/\s+\S*$/, '') + '…' : s;
 };
 
 app.get('/api/tv/queue', auth.requireDisplay, (req, res) => {
@@ -311,15 +307,16 @@ app.get('/api/tv/queue', auth.requireDisplay, (req, res) => {
   const since = new Date(Date.now() - TV_WINDOW_HOURS * 3600e3).toISOString();
   // "Helped today" starts at the TV's local midnight, which the browser sends.
   const today = req.query.since && !isNaN(Date.parse(req.query.since)) ? new Date(req.query.since).toISOString() : since;
-  const rows = db.prepare(`SELECT w.id, w.netid, w.name, w.issue_type, w.description, w.status, w.created_at, w.claimed_at,
+  const rows = db.prepare(`SELECT w.id, w.netid, w.name, w.issue_type, w.status, w.created_at, w.claimed_at,
                                   w.claimed_by, u.name AS claimed_by_name FROM walkins w LEFT JOIN users u ON u.email = w.claimed_by
                            WHERE w.location_id = ? AND w.status IN ('waiting','claimed') AND w.created_at >= ?
                            ORDER BY w.created_at, w.id`).all(req.display.location_id, since);
-  // Consultant's first name only, e.g. "Alex" (falls back to the start of their email).
-  const by = (w) => String(w.claimed_by_name || '').trim().split(/\s+/)[0] || String(w.claimed_by || '').split(/[@.]/)[0];
+  // Consultant's first name only, e.g. "Alex". Never their NetID or email: with no name on file
+  // the screen says "a consultant" (by is '').
+  const by = (w) => String(w.claimed_by_name || '').trim().split(/\s+/)[0] || '';
   const callingSince = Date.now() - config.tvCallingMinutes * 60e3;
   const claimed = rows.filter((w) => w.status === 'claimed').sort((a, b) => b.claimed_at.localeCompare(a.claimed_at));
-  const pick = (w) => ({ id: w.id, who: tvWho(w), issue: w.issue_type || 'Something else', desc: tvDesc(w.description), at: w.created_at });
+  const pick = (w) => ({ id: w.id, who: tvWho(w), issue: w.issue_type || 'Something else', at: w.created_at });
   res.setHeader('Cache-Control', 'no-store');
   res.json({
     location: req.display.location_name,

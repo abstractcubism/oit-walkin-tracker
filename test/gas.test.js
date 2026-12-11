@@ -86,11 +86,19 @@ test('kiosk check-in, claim race, ticket and resolve', () => {
 
 test('TV link sees only its queue, and unlinking stops it', () => {
   const { g, checkIn } = fresh();
-  checkIn({ netid: 'xyz9', issue_type: 'Canvas' });
+  checkIn({ netid: 'xyz9', issue_type: 'Canvas', description: 'secret words here' });
   const tv = g.api('POST', '/api/tv/setup', { location_id: 1 }).device.token;
   const q = g.api('GET', '/api/tv/queue', null, { tv });
   assert.equal(q.body.waiting[0].who, 'xyz9');
   assert.equal(q.body.waiting[0].issue, 'Canvas');
+  assert.equal(JSON.stringify(q.body).includes('secret'), false, 'no typed description on the TV');
+  // Claimed: the consultant's first name, never their NetID; '' when no name is on file.
+  checkIn({ netid: 'abc1', issue_type: 'Canvas' });
+  g.as(CONSULTANT).api('POST', '/api/walkins/1/claim', {});
+  g.as(ADMIN).api('POST', '/api/walkins/2/claim', {});
+  const c = g.api('GET', '/api/tv/queue', null, { tv }).body.calling;
+  assert.deepEqual(c.map((w) => [w.who, w.by]).sort(), [['abc1', ''], ['xyz9', 'Alex']]);
+  g.as(ADMIN);
   assert.equal(JSON.stringify(q.body).includes('@'), false, 'no emails on the TV');
   g.api('POST', '/api/tv/unlink', {}, { tv });
   assert.equal(g.api('GET', '/api/tv/queue', null, { tv }).status, 401);

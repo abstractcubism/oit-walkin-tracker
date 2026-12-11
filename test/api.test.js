@@ -297,10 +297,10 @@ test('TV queue screen shows the location queue, and cannot submit', async () => 
   assert.equal(q.location, 'Help Desk');
   assert.deepEqual(q.waiting.map((w) => w.who), ['qrs123', 'Jordan L.'], 'oldest first; no-NetID walk-ins show first name + last initial');
   assert.deepEqual(q.waiting.map((w) => w.issue), ['Canvas', 'Something else']);
-  assert.equal(q.waiting[0].desc, 'Can not see my course');
-  assert.ok(q.waiting[1].desc.length <= 60, 'description is shortened');
-  // Just claimed: lit up as "calling" with the consultant's first name, then with a consultant.
-  assert.deepEqual(q.calling.map((w) => [w.who, w.by]), [['tuv456', 'boss']]);
+  assert.ok(q.waiting.every((w) => !('desc' in w)), 'only the general issue, never the typed description');
+  assert.ok(!JSON.stringify(q).includes('course'), 'typed description stays off the TV');
+  // Just claimed: lit up as "calling". No name on file: '' (the screen says "a consultant"), never the NetID/email.
+  assert.deepEqual(q.calling.map((w) => [w.who, w.by]), [['tuv456', '']]);
   assert.equal(q.helping.length, 0);
   const { db } = require('../src/db');
   db.prepare('UPDATE walkins SET claimed_at = ? WHERE id = ?').run(new Date(Date.now() - 3 * 60e3).toISOString(), c);
