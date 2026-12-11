@@ -384,3 +384,12 @@ test('reports over more than the newest 600 walk-ins read the whole tab once, th
   assert.equal(reads, 0, 'the second look comes from the cache');
   assert.match(g.api('GET', '/api/reports/export.csv' + q).text, /abc1,/, 'the export reads the details from the Sheet');
 });
+
+test('every built file is HTML Apps Script will accept on its own', () => {
+  const fs = require('node:fs');
+  const { g } = fresh();
+  for (const f of fs.readdirSync(dist).filter((x) => x.endsWith('.html'))) {
+    assert.doesNotThrow(() => g.ctx.HtmlService.createHtmlOutputFromFile(f.replace(/\.html$/, '')), f);
+    if (f.startsWith('boot_')) assert.match(fs.readFileSync(`${dist}/${f}`, 'utf8'), /^<script>var BOOT = \{[\s\S]*\};<\/script>$/, f);
+  }
+});

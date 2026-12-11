@@ -119,7 +119,9 @@ function build() {
   for (const [kind, names] of Object.entries(BUNDLES)) {
     const pages = {};
     for (const n of names) pages[n] = noComments(read(path.join(out, `page_${n}.html`)));
-    fs.writeFileSync(path.join(out, `boot_${kind}.html`), bootSafe(JSON.stringify({ pages, shared: sharedOut })));
+    // A whole <script> element: Apps Script checks every file it reads is valid HTML, and bare
+    // JSON full of page markup isn't.
+    fs.writeFileSync(path.join(out, `boot_${kind}.html`), `<script>var BOOT = ${bootSafe(JSON.stringify({ pages, shared: sharedOut }))};</script>`);
   }
 
   for (const f of fs.readdirSync(src)) fs.copyFileSync(path.join(src, f), path.join(out, f));
