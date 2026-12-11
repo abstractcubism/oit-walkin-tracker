@@ -74,7 +74,15 @@ function createGas(opts = {}) {
   const props = Object.assign({}, opts.props || {});
   const cache = new Map();
   const state = { user: opts.user || '', fetch: opts.fetch || (() => ({ code: 200, body: '{"ok":true}' })), fetches: [], triggers: [], cacheTrips: 0 };
-  const htmlOut = (content) => {
+  // Like Apps Script, refuse HTML that doesn't parse as a page: here, a doctype anywhere but the
+  // start once scripts and styles are set aside (what a bare JSON bundle of pages looks like).
+  const checkHtml = (content) => {
+    const rest = String(content).replace(/<script\b[\s\S]*?<\/script>/gi, '').replace(/<style\b[\s\S]*?<\/style>/gi, '').trim();
+    if (rest.slice(1).search(/<!doctype/i) >= 0) throw new Error('Malformed HTML content: ' + rest.slice(0, 80));
+    return content;
+  };
+  const htmlOut = (raw) => {
+    const content = checkHtml(raw);
     const o = { getContent: () => content, setTitle: () => o, addMetaTag: () => o, setFaviconUrl: () => o };
     return o;
   };
