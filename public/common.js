@@ -131,6 +131,13 @@ async function staffNav(active) {
   drawStaffNav(active, me);
   return me;
 }
+// Lucide "house" (ISC License), inlined because staff pages don't all load icons.js.
+function homeIcon() {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  for (const [k, v] of Object.entries({ viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true', focusable: 'false', class: 'icon' })) s.setAttribute(k, v);
+  s.innerHTML = '<path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>';
+  return s;
+}
 function drawStaffNav(active, me) {
   const old = document.querySelector('body > header.staff');
   if (old) old.remove();
@@ -138,9 +145,9 @@ function drawStaffNav(active, me) {
     document.body.prepend(el('header', { class: 'staff', 'aria-hidden': 'true' }, el('div', { class: 'topbar' }, el('span', { class: 'brand' }, brandMark()))));
     return;
   }
-  const links = [['/dashboard', 'Queue']];
+  // Home is the start screen (pick a location, or set this device up as a kiosk or TV).
+  const links = [['/setup', 'Home', 'house'], ['/dashboard', 'Queue']];
   if (isSupervisor(me.role)) links.push(['/reports', 'Reports']);
-  links.push(['/setup', 'Setup']);
   if (me.role === 'admin') links.push(['/admin', 'Admin']);
   // Admins only: switch what the app shows, to check what consultants and supervisors see.
   let switcher = null;
@@ -159,8 +166,9 @@ function drawStaffNav(active, me) {
   const header = el('header', { class: 'staff' },
     el('a', { class: 'skip', href: '#main' }, 'Skip to main content'),
     el('nav', { class: 'topbar', 'aria-label': 'Main' },
-      el('span', { class: 'brand' }, brandMark()),
-      links.map(([href, label]) => el('a', { href, class: 'nav', 'aria-current': href === active ? 'page' : null }, label)),
+      // The logo also goes home; it is skipped by Tab since the Home link right after it does the same.
+      el('a', { class: 'brand', href: '/setup', tabindex: '-1', 'aria-label': 'Home' }, brandMark()),
+      links.map(([href, label, ic]) => el('a', { href, class: 'nav', 'aria-current': href === active ? 'page' : null }, ic ? homeIcon() : null, label)),
       switcher,
       el('span', { class: 'me', title: me.email }, el('span', { class: 'avatar', 'aria-hidden': 'true' }, initials), el('span', { class: 'hide-sm' }, display)),
       el('button', { onclick: async () => { rememberMe(null); await api('/api/auth/logout', {}); location.href = '/login'; } }, 'Sign out')));
