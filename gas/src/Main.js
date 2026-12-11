@@ -48,7 +48,7 @@ function bootJson() {
 // queue), so the shell doesn't call this for them. page: the page being opened ('dashboard', ...).
 const BOOT_NEEDS = {
   setup: ['me', 'locations'], dashboard: ['me', 'locations', 'walkins'], walkin: ['me'],
-  reports: ['me', 'locations'], admin: ['me'],
+  reports: ['me', 'locations'], admin: ['me', 'admin'],
 };
 function bootData(tokens, page) {
   const t0 = Date.now();
@@ -60,6 +60,7 @@ function bootData(tokens, page) {
     const me = routeApi('GET', '/api/me', null, ctx);
     let locations = null;
     let walkins = null;
+    let admin = null;
     if (me.status === 200) {
       if (needs.indexOf('locations') >= 0) locations = routeApi('GET', '/api/locations', null, ctx);
       // (A browser that is also an iPad or TV asks for the queue itself; see the shell.)
@@ -67,8 +68,13 @@ function bootData(tokens, page) {
         walkins = routeApi('GET', '/api/walkins', null, ctx); // newest day, plus anything still open
         walkins.at = new Date().toISOString();
       }
+      // The Admin page's lists come along too, so it draws after this one call.
+      if (needs.indexOf('admin') >= 0) {
+        admin = routeApi('GET', '/api/admin', null, ctx);
+        admin.at = new Date().toISOString();
+      }
     }
-    return { me, locations, walkins };
+    return { me, locations, walkins, admin };
   } finally {
     console.log('bootData ' + (page || '') + ' ' + (Date.now() - t0) + ' ms');
   }

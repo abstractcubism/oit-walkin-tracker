@@ -235,7 +235,16 @@ test('speed: the queue is served from the shared cache, and changes show up righ
   assert.equal(s.me.status, 200);
   assert.equal(s.locations.status, 200);
   assert.equal(s.walkins, null);
-  assert.equal(g.as(ADMIN).call('bootData', {}, 'admin').locations, null);
+  // The Admin page gets its lists with the first call, and each save answers with the new lists.
+  const a = g.as(ADMIN).call('bootData', {}, 'admin');
+  assert.equal(a.locations, null);
+  assert.equal(a.admin.status, 200);
+  assert.ok(a.admin.body.users.some((u) => u.email === ADMIN));
+  const saved = g.api('POST', '/api/admin/users', { email: 'new1@scarletmail.rutgers.edu', name: 'New Person' });
+  assert.equal(saved.body.ok, true);
+  assert.ok(saved.body.users.some((u) => u.email === 'new1@scarletmail.rutgers.edu'), 'the save answers with the updated list');
+  assert.equal(g.api('POST', '/api/admin/users', { email: 'bad' }).body.users, undefined, 'errors stay plain');
+  assert.equal(g.as(CONSULTANT).call('bootData', {}, 'admin').admin.status, 403);
 });
 
 test('speed: the iPad and TV screens don\'t touch the Sheet once the cache is warm', () => {

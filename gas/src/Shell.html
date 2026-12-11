@@ -49,6 +49,13 @@
   // The last day of walk-ins comes with the first answer (bootData below), so the queue's first
   // load needs no trip of its own. Used once, and only while fresh.
   var early = null;
+  // The Admin page's lists, when the app was opened on the Admin page. Used once, while fresh.
+  var earlyAdmin = null;
+  function fromEarlyAdmin(viewAs) {
+    var e = earlyAdmin;
+    earlyAdmin = null;
+    return e && !viewAs && Date.now() - Date.parse(e.at) < 60000 ? e : null;
+  }
   function fromEarly(path) {
     var e = early;
     early = null;
@@ -96,6 +103,7 @@
     if (d.me && d.me.status === 200) remembered[keyFor('GET', '/api/me', view())] = d.me;
     if (d.locations && d.locations.status === 200) remembered[keyFor('GET', '/api/locations', view())] = d.locations;
     if (d.walkins && d.walkins.status === 200) early = d.walkins;
+    if (d.admin && d.admin.status === 200) earlyAdmin = d.admin;
     if (d.me && d.me.body && d.me.body.notListed) showBlocked(d.me.body.notListed);
   }, function () {});
 
@@ -180,9 +188,10 @@
     var key = keyFor(method, path, ctx.viewAs);
     var keep = method === 'GET' && (path === '/api/me' || path === '/api/locations');
     if (method !== 'GET' && /^\/api\/(kiosk|tv)\/(setup|unlink)|^\/api\/admin\//.test(path)) remembered = {};
-    var gate = method === 'GET' && /^\/api\/(me|locations|walkins)(\?|$)/.test(path) ? first : Promise.resolve();
+    var gate = method === 'GET' && /^\/api\/(me|locations|walkins|admin)(\?|$)/.test(path) ? first : Promise.resolve();
     return gate.then(function () {
-      var quick = method === 'GET' && !tokens.kiosk && !tokens.tv && /^\/api\/walkins(\?|$)/.test(path) ? fromEarly(path) : null;
+      var quick = method === 'GET' && !tokens.kiosk && !tokens.tv && /^\/api\/walkins(\?|$)/.test(path) ? fromEarly(path)
+        : method === 'GET' && path === '/api/admin' ? fromEarlyAdmin(ctx.viewAs) : null;
       return quick ? quick : keep && remembered[key] ? remembered[key] : run('apiCall', [method, String(path), body, ctx]);
     }).then(function (res) {
       if (keep && res.status === 200) remembered[key] = res;

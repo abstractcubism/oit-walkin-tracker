@@ -119,7 +119,11 @@ function routeApi(method, path, body, ctx) {
   if (!R) return bad('Not found.', 404);
   const guard = { user: needUser, sup: needSup, admin: needAdmin, device: needDevice, display: needDisplay, none: () => null }[R[0]]();
   if (guard) return guard;
-  return R[1]({ body, q, id: idParam, ctx, action: seg[seg.length - 1] });
+  const res = R[1]({ body, q, id: idParam, ctx, action: seg[seg.length - 1] });
+  if (method === 'POST' && seg[0] === 'admin' && res.status === 200 && !res.device) {
+    res.body = Object.assign({ ok: true }, adminData());
+  }
+  return res;
 }
 
 const ROUTES = {
@@ -322,22 +326,7 @@ const ROUTES = {
   }],
 
   // ---------- Admin ----------
-  'GET admin': ['admin', () => ok({
-    users: Db.read('users').map((u) => ({ email: u.email, name: u.name, role: u.role, active: u.active, slack_user_id: u.slack_user_id }))
-      .sort((a, b) => b.active - a.active || a.role.localeCompare(b.role) || a.email.localeCompare(b.email)),
-    locations: Db.read('locations').map(strip).sort((a, b) => b.active - a.active || String(a.campus).localeCompare(String(b.campus)) || a.name.localeCompare(b.name)),
-    issues: Db.read('issues').map(strip).sort((a, b) => b.active - a.active || a.sort - b.sort || a.label.localeCompare(b.label)),
-    devices: Db.read('devices').filter((d) => !d.revoked_at).map((d) => {
-      const l = Db.byId('locations', d.location_id);
-      return { id: d.id, kind: d.kind, location: l ? l.name : '', created_by: d.created_by, created_at: d.created_at, last_seen: d.last_seen };
-    }).reverse(),
-    adminEmails: appConfig().adminEmails,
-    retentionDays: appConfig().retentionDays,
-    slack: slackMode(),
-    // The Sheet is where everything is stored now; this keeps the Admin page's summary line happy.
-    sheets: { mode: 'on', target: 'stored in this Google Sheet', tab: TABLES.walkins.tab, queued: 0, activityQueued: 0 },
-    consent: Object.assign(consentSettings(), { max: CONSENT_MAX, defaultText: CONSENT_DEFAULT_TEXT }),
-  })],
+  'GET admin': ['admin', () => ok(adminData())],
 
   'POST admin/consent': ['admin', ({ body }) => {
     const url = String(body.url || '').trim();
@@ -450,6 +439,27 @@ function kioskForm() {
   };
   try { c.put(key, JSON.stringify(form), CACHE_SECONDS); } catch (e) { /* too big for one entry: build it each time */ }
   return form;
+}
+
+// Everything the Admin page shows, in one answer. Also sent back after each Admin change, so the
+// page redraws from that answer instead of asking again (one trip per save instead of two).
+function adminData() {
+  return {
+    users: Db.read('users').map((u) => ({ email: u.email, name: u.name, role: u.role, active: u.active, slack_user_id: u.slack_user_id }))
+      .sort((a, b) => b.active - a.active || a.role.localeCompare(b.role) || a.email.localeCompare(b.email)),
+    locations: Db.read('locations').map(strip).sort((a, b) => b.active - a.active || String(a.campus).localeCompare(String(b.campus)) || a.name.localeCompare(b.name)),
+    issues: Db.read('issues').map(strip).sort((a, b) => b.active - a.active || a.sort - b.sort || a.label.localeCompare(b.label)),
+    devices: Db.read('devices').filter((d) => !d.revoked_at).map((d) => {
+      const l = Db.byId('locations', d.location_id);
+      return { id: d.id, kind: d.kind, location: l ? l.name : '', created_by: d.created_by, created_at: d.created_at, last_seen: d.last_seen };
+    }).reverse(),
+    adminEmails: appConfig().adminEmails,
+    retentionDays: appConfig().retentionDays,
+    slack: slackMode(),
+    // The Sheet is where everything is stored now; this keeps the Admin page's summary line happy.
+    sheets: { mode: 'on', target: 'stored in this Google Sheet', tab: TABLES.walkins.tab, queued: 0, activityQueued: 0 },
+    consent: Object.assign(consentSettings(), { max: CONSENT_MAX, defaultText: CONSENT_DEFAULT_TEXT }),
+  };
 }
 
 function strip(r) {
