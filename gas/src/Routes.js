@@ -45,11 +45,18 @@ function qrSvg(url) {
 }
 
 // Who is calling: the signed-in Google user (staff pages), and the iPad or TV link stored in this browser.
+// Each part is only looked up when a route asks for it, so the iPad and TV screens never read
+// the consultant list, and staff pages never look up device links they don't use.
 function callerContext(tokens) {
   const email = String(Session.getActiveUser().getEmail() || '').toLowerCase();
-  let user = null;
-  if (email) {
-    user = Db.find('users', (u) => u.email === email);
+  const ctx = { email };
+  const lazy = (name, fn) => Object.defineProperty(ctx, name, {
+    enumerable: true, configurable: true,
+    get() { const v = fn(); Object.defineProperty(ctx, name, { value: v, enumerable: true }); return v; },
+  });
+  lazy('user', () => {
+    if (!email) return null;
+    let user = Db.find('users', (u) => u.email === email);
     if (appConfig().adminEmails.indexOf(email) >= 0 && (!user || user.role !== 'admin' || !user.active)) {
       user = Db.locked(() => {
         const u = Db.find('users', (x) => x.email === email);
@@ -64,7 +71,8 @@ function callerContext(tokens) {
       user = Object.assign({}, user, { realRole: user.role });
       if (user.role === 'admin' && (viewAs === 'consultant' || viewAs === 'supervisor')) user.role = viewAs;
     }
-  }
+    return user;
+  });
   const device = (kind) => {
     const t = tokens && tokens[kind === 'kiosk' ? 'kiosk' : 'tv'];
     if (!t) return null;
@@ -74,7 +82,9 @@ function callerContext(tokens) {
     const loc = Db.byId('locations', d.location_id);
     return Object.assign({}, d, { location_name: loc ? loc.name : '' });
   };
-  return { email, user, device: device('kiosk'), display: device('display') };
+  lazy('device', () => device('kiosk'));
+  lazy('display', () => device('display'));
+  return ctx;
 }
 
 const ok = (body) => ({ status: 200, body: body === undefined ? { ok: true } : body });
@@ -109,7 +119,11 @@ function routeApi(method, path, body, ctx) {
   if (!R) return bad('Not found.', 404);
   const guard = { user: needUser, sup: needSup, admin: needAdmin, device: needDevice, display: needDisplay, none: () => null }[R[0]]();
   if (guard) return guard;
-  return R[1]({ body, q, id: idParam, ctx, action: seg[seg.length - 1] });
+  const res = R[1]({ body, q, id: idParam, ctx, action: seg[seg.length - 1] });
+  if (method === 'POST' && seg[0] === 'admin' && res.status === 200 && !res.device) {
+    res.body = Object.assign({ ok: true }, adminData());
+  }
+  return res;
 }
 
 const ROUTES = {
@@ -135,21 +149,7 @@ const ROUTES = {
 
   'GET kiosk/info': ['device', ({ ctx }) => {
     touchDevice(ctx.device.id);
-    const c = consentSettings();
-    const rows = Db.read('issues').filter((r) => r.active).sort((a, b) => (a.sort || 0) - (b.sort || 0) || a.label.localeCompare(b.label));
-    return ok({
-      location: ctx.device.location_name,
-      minDescription: MIN_DESCRIPTION,
-      minOther: MIN_OTHER,
-      consent: c.on ? { text: c.text, url: c.url || null, qr: c.url ? qrSvg(c.url) : null } : null,
-      issues: rows.map((r) => {
-        const options = parseOptionsList(r.options);
-        const optionHelp = {};
-        const oh = parseOptionHelpMap(r.option_help, options);
-        Object.keys(oh).forEach((o) => { optionHelp[o] = Object.assign({}, oh[o], { qr: qrSvg(oh[o].url) }); });
-        return { label: r.label, options, help: r.help_url ? { url: r.help_url, title: r.help_title || '', qr: qrSvg(r.help_url) } : null, optionHelp };
-      }),
-    });
+    return ok(Object.assign({ location: ctx.device.location_name }, kioskForm()));
   }],
 
   'POST kiosk/walkins': ['device', ({ body, ctx }) => {
@@ -313,7 +313,7 @@ const ROUTES = {
   }],
 
   'GET reports/export.csv': ['sup', ({ q }) => {
-    const sel = reportRows(q);
+    const sel = reportRows(q, true);
     const cols = ['id', 'created_at', 'location', 'netid', 'name', 'email', 'issue_type', 'description', 'status',
       'claimed_by', 'claimed_at', 'ticket', 'closed_at', 'closed_by', 'close_reason', 'notes', 'consent', 'consent_at', 'consent_by'];
     const cell = (v) => {
@@ -326,22 +326,7 @@ const ROUTES = {
   }],
 
   // ---------- Admin ----------
-  'GET admin': ['admin', () => ok({
-    users: Db.read('users').map((u) => ({ email: u.email, name: u.name, role: u.role, active: u.active, slack_user_id: u.slack_user_id }))
-      .sort((a, b) => b.active - a.active || a.role.localeCompare(b.role) || a.email.localeCompare(b.email)),
-    locations: Db.read('locations').map(strip).sort((a, b) => b.active - a.active || String(a.campus).localeCompare(String(b.campus)) || a.name.localeCompare(b.name)),
-    issues: Db.read('issues').map(strip).sort((a, b) => b.active - a.active || a.sort - b.sort || a.label.localeCompare(b.label)),
-    devices: Db.read('devices').filter((d) => !d.revoked_at).map((d) => {
-      const l = Db.byId('locations', d.location_id);
-      return { id: d.id, kind: d.kind, location: l ? l.name : '', created_by: d.created_by, created_at: d.created_at, last_seen: d.last_seen };
-    }).reverse(),
-    adminEmails: appConfig().adminEmails,
-    retentionDays: appConfig().retentionDays,
-    slack: slackMode(),
-    // The Sheet is where everything is stored now; this keeps the Admin page's summary line happy.
-    sheets: { mode: 'on', target: 'stored in this Google Sheet', tab: TABLES.walkins.tab, queued: 0, activityQueued: 0 },
-    consent: Object.assign(consentSettings(), { max: CONSENT_MAX, defaultText: CONSENT_DEFAULT_TEXT }),
-  })],
+  'GET admin': ['admin', () => ok(adminData())],
 
   'POST admin/consent': ['admin', ({ body }) => {
     const url = String(body.url || '').trim();
@@ -430,6 +415,53 @@ const ROUTES = {
   }],
 };
 
+// The iPad form: issue buttons, self-help QR codes and the permission form. The same for every
+// iPad, and it only changes when an admin edits the issue buttons or the form, so it's built once
+// and kept in the shared cache (one cache trip instead of the tabs plus a trip per QR code).
+function kioskForm() {
+  const c = CacheService.getScriptCache();
+  const key = `kform:${Db.version('issues')}:${Db.version('settings')}`;
+  const hit = c.get(key);
+  if (hit) return JSON.parse(hit);
+  const consent = consentSettings();
+  const rows = Db.read('issues').filter((r) => r.active).sort((a, b) => (a.sort || 0) - (b.sort || 0) || a.label.localeCompare(b.label));
+  const form = {
+    minDescription: MIN_DESCRIPTION,
+    minOther: MIN_OTHER,
+    consent: consent.on ? { text: consent.text, url: consent.url || null, qr: consent.url ? qrSvg(consent.url) : null } : null,
+    issues: rows.map((r) => {
+      const options = parseOptionsList(r.options);
+      const optionHelp = {};
+      const oh = parseOptionHelpMap(r.option_help, options);
+      Object.keys(oh).forEach((o) => { optionHelp[o] = Object.assign({}, oh[o], { qr: qrSvg(oh[o].url) }); });
+      return { label: r.label, options, help: r.help_url ? { url: r.help_url, title: r.help_title || '', qr: qrSvg(r.help_url) } : null, optionHelp };
+    }),
+  };
+  try { c.put(key, JSON.stringify(form), CACHE_SECONDS); } catch (e) { /* too big for one entry: build it each time */ }
+  return form;
+}
+
+// Everything the Admin page shows, in one answer. Also sent back after each Admin change, so the
+// page redraws from that answer instead of asking again (one trip per save instead of two).
+function adminData() {
+  return {
+    users: Db.read('users').map((u) => ({ email: u.email, name: u.name, role: u.role, active: u.active, slack_user_id: u.slack_user_id }))
+      .sort((a, b) => b.active - a.active || a.role.localeCompare(b.role) || a.email.localeCompare(b.email)),
+    locations: Db.read('locations').map(strip).sort((a, b) => b.active - a.active || String(a.campus).localeCompare(String(b.campus)) || a.name.localeCompare(b.name)),
+    issues: Db.read('issues').map(strip).sort((a, b) => b.active - a.active || a.sort - b.sort || a.label.localeCompare(b.label)),
+    devices: Db.read('devices').filter((d) => !d.revoked_at).map((d) => {
+      const l = Db.byId('locations', d.location_id);
+      return { id: d.id, kind: d.kind, location: l ? l.name : '', created_by: d.created_by, created_at: d.created_at, last_seen: d.last_seen };
+    }).reverse(),
+    adminEmails: appConfig().adminEmails,
+    retentionDays: appConfig().retentionDays,
+    slack: slackMode(),
+    // The Sheet is where everything is stored now; this keeps the Admin page's summary line happy.
+    sheets: { mode: 'on', target: 'stored in this Google Sheet', tab: TABLES.walkins.tab, queued: 0, activityQueued: 0 },
+    consent: Object.assign(consentSettings(), { max: CONSENT_MAX, defaultText: CONSENT_DEFAULT_TEXT }),
+  };
+}
+
 function strip(r) {
   const o = {};
   Object.keys(r).forEach((k) => { if (k !== '_row') o[k] = r[k]; });
@@ -459,13 +491,31 @@ function saveRow(table, col, max, body, extra) {
   });
 }
 
-function reportRows(q) {
+// The walk-ins a report covers. Walk-ins are added in time order, so when the range starts
+// after the oldest of the newest 600 (the usual "this week"), those cached rows are all it needs
+// and the Sheet isn't read at all. Longer ranges read the whole tab; for the on-screen report
+// (not the CSV export) that read is kept in the shared cache without personal details, so
+// changing filters or reopening the page doesn't read it again until a walk-in changes.
+const REPORT_COLS = ['id', 'created_at', 'location_id', 'issue_type', 'status', 'claimed_by', 'claimed_at', 'closed_at', 'closed_by', 'close_reason'];
+function reportSource(from, full) {
+  const recent = Db.read('walkins', RECENT_ROWS);
+  if (recent.length < RECENT_ROWS || (recent.length && recent[0].created_at <= from)) return recent;
+  if (full) return Db.read('walkins');
+  const key = 'rep:' + Db.version('walkins');
+  const hit = Db.cacheGet(key);
+  if (hit) return hit.map((v) => { const o = {}; REPORT_COLS.forEach((k, i) => { o[k] = v[i]; }); return o; });
+  const rows = Db.read('walkins');
+  Db.cachePut(key, rows.map((w) => REPORT_COLS.map((k) => w[k])));
+  return rows;
+}
+
+function reportRows(q, full) {
   const from = q.from && !isNaN(Date.parse(q.from)) ? new Date(q.from).toISOString() : new Date(Date.now() - 7 * 24 * 3600e3).toISOString();
   const to = q.to && !isNaN(Date.parse(q.to)) ? new Date(q.to).toISOString() : new Date().toISOString();
   const lid = Number(q.location);
   const loc = Number.isInteger(lid) && lid > 0 ? lid : null;
-  const rows = Db.read('walkins').filter((w) => w.created_at >= from && w.created_at < to && (!loc || w.location_id === loc));
-  return { from, to, loc, rows };
+  const pick = (w) => w.created_at >= from && w.created_at < to && (!loc || w.location_id === loc);
+  return { from, to, loc, rows: reportSource(from, full).filter(pick) };
 }
 
 function linkDevice(kind, body, ctx) {

@@ -28,7 +28,7 @@
   <p>Signed in with the wrong Google account? Sign out and sign in with the right one.</p>
   <button type="button" id="blockedOut">Sign out</button>
 </div></main>
-<script>var BOOT = <?!= boot ?>;</script>
+<script>var BOOT = @@BOOT@@;</script>
 <script>
 // The shell: holds the Apps Script connection and shows one page at a time in the frame below.
 // Pages are the same files as the Node version; a small shim in each one sends its
@@ -49,6 +49,14 @@
   // The last day of walk-ins comes with the first answer (bootData below), so the queue's first
   // load needs no trip of its own. Used once, and only while fresh.
   var early = null;
+  // Other answers the opening page will ask for (the Admin lists, the walk-in being opened),
+  // sent with the first answer by their API path. Each used once, while fresh.
+  var earlyPaths = {};
+  function fromEarlyPath(path, viewAs) {
+    var e = earlyPaths[path];
+    delete earlyPaths[path];
+    return e && viewAs === e.viewAs && Date.now() - Date.parse(e.at) < 60000 ? e : null;
+  }
   function fromEarly(path) {
     var e = early;
     early = null;
@@ -83,16 +91,24 @@
     });
   }
 
-  // Who is signed in, the locations and today's walk-ins, asked for once while the page draws.
-  // Pages asking for any of these wait for this answer instead of asking again.
+  // What the opening page needs (who is signed in, and for some pages the locations and today's
+  // walk-ins), asked for once while the page draws. Pages asking for any of these wait for this
+  // answer instead of asking again. The iPad and TV screens need none of it, so they skip it and
+  // only ask for their own form or queue.
   // Started once the page address (and any iPad or TV link in it) is known, below.
   var startFirst;
-  var first = new Promise(function (go) { startFirst = go; }).then(function () {
-    return run('bootData', [{ kiosk: tokens.kiosk, tv: tokens.tv, viewAs: view() }]);
+  var asked = '';
+  var first = new Promise(function (go) { startFirst = go; }).then(function (r) {
+    if (r.name === 'kiosk' || r.name === 'tv') return {};
+    asked = view();
+    return run('bootData', [{ kiosk: tokens.kiosk, tv: tokens.tv, viewAs: asked }, r.name, r.path]);
   }).then(function (d) {
     if (d.me && d.me.status === 200) remembered[keyFor('GET', '/api/me', view())] = d.me;
     if (d.locations && d.locations.status === 200) remembered[keyFor('GET', '/api/locations', view())] = d.locations;
     if (d.walkins && d.walkins.status === 200) early = d.walkins;
+    Object.keys(d.extra || {}).forEach(function (p) {
+      if (d.extra[p].status === 200) earlyPaths[p] = Object.assign({ viewAs: asked }, d.extra[p]);
+    });
     if (d.me && d.me.body && d.me.body.notListed) showBlocked(d.me.body.notListed);
   }, function () {});
 
@@ -177,9 +193,11 @@
     var key = keyFor(method, path, ctx.viewAs);
     var keep = method === 'GET' && (path === '/api/me' || path === '/api/locations');
     if (method !== 'GET' && /^\/api\/(kiosk|tv)\/(setup|unlink)|^\/api\/admin\//.test(path)) remembered = {};
-    var gate = method === 'GET' && /^\/api\/(me|locations|walkins)(\?|$)/.test(path) ? first : Promise.resolve();
+    var gate = method === 'GET' && /^\/api\/(me|locations|walkins|admin|consultants)(\?|\/\d+$|$)/.test(path) ? first : Promise.resolve();
     return gate.then(function () {
-      var quick = method === 'GET' && !tokens.kiosk && !tokens.tv && /^\/api\/walkins(\?|$)/.test(path) ? fromEarly(path) : null;
+      var quick = method !== 'GET' ? null
+        : !tokens.kiosk && !tokens.tv && /^\/api\/walkins(\?|$)/.test(path) ? fromEarly(path)
+        : fromEarlyPath(path, ctx.viewAs);
       return quick ? quick : keep && remembered[key] ? remembered[key] : run('apiCall', [method, String(path), body, ctx]);
     }).then(function (res) {
       if (keep && res.status === 200) remembered[key] = res;
@@ -222,8 +240,9 @@
     // A bookmarked iPad or TV link brings its token with it.
     if (p.k && !tokens.kiosk) { tokens.kiosk = p.k; store('kiosk', p.k); }
     if (p.t && !tokens.tv) { tokens.tv = p.t; store('tv', p.t); }
-    startFirst();
-    show(p.p || '/', 'replace');
+    var start = p.p || '/';
+    startFirst(resolve(start));
+    show(start, 'replace');
   });
 })();
 </script>

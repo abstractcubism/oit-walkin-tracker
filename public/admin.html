@@ -69,12 +69,17 @@ let consentInfo = null;
 let consentLoaded = false;
 const countConsent = () => { $('cCount').textContent = `${$('cText').value.length} / ${consentInfo.max}`; };
 
+// A save answers with the updated lists (Apps Script version), so the page redraws from that
+// answer instead of asking again. If it doesn't, ask.
 async function post(path, body) {
-  try { await api(path, body); load(); return true; } catch (e) { toast(e.message); return false; }
+  let d;
+  try { d = await api(path, body); } catch (e) { toast(e.message); return false; }
+  load(d && d.users ? d : null);
+  return true;
 }
 
-async function load() {
-  const d = await api('/api/admin');
+async function load(given) {
+  const d = await (given || api('/api/admin'));
   const sh = d.sheets;
   const sheetText = sh.mode === 'off' ? 'Google Sheet copy is off.'
     : sh.lastError ? `Google Sheet copy is failing (${sh.lastError}); ${sh.queued} walk-ins are waiting and will be sent when it reconnects.`
@@ -172,7 +177,13 @@ $('addUser').onsubmit = async (e) => {
 $('addLoc').onsubmit = async (e) => { e.preventDefault(); if (await post('/api/admin/locations', { name: $('lName').value, campus: $('lCampus').value })) e.target.reset(); };
 $('addIssue').onsubmit = async (e) => { e.preventDefault(); if (await post('/api/admin/issues', { label: $('iLabel').value, sort: $('iSort').value })) e.target.reset(); };
 
-(async () => { me = await staffNav('/admin'); load(); })();
+// Ask for the lists while the menu bar checks who's signed in, not after.
+(async () => {
+  const first = api('/api/admin');
+  first.catch(() => {});
+  me = await staffNav('/admin');
+  load(first);
+})();
 </script>
 </body>
 </html>

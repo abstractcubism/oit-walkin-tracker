@@ -229,15 +229,75 @@ test('speed: the queue is served from the shared cache, and changes show up righ
   assert.equal(g.as(ADMIN).api('GET', '/api/walkins?view=open').body[0].status, 'claimed', 'no stale cache after a change');
   // The first load brings every page and doesn't touch the Sheet.
   reads = 0;
-  const boot = JSON.parse(g.as(ADMIN).call('bootJson'));
-  assert.equal(Object.keys(boot.pages).length, 7);
+  const shell = g.as(ADMIN).ctx.doGet({ parameter: {} }).getContent();
+  const bootText = /var BOOT = (.*);<\/script>/.exec(shell)[1];
+  assert.equal(Object.keys(JSON.parse(bootText).pages).length, 7);
   assert.equal(reads, 0, 'the page shows without waiting on the Sheet');
   // Then one call brings who's signed in, the locations and the last day of walk-ins.
-  const d = g.as(ADMIN).call('bootData', {});
+  const d = g.as(ADMIN).call('bootData', {}, 'dashboard');
   assert.equal(d.me.body.email, ADMIN);
   assert.equal(d.locations.status, 200);
   assert.ok(Array.isArray(d.walkins.body));
-  assert.doesNotMatch(g.call('bootJson'), /<\/script/i, 'safe inside a script tag');
+  assert.doesNotMatch(bootText, /<\/script/i, 'safe inside a script tag');
+  // Pages that don't show the queue don't get the walk-ins.
+  const s = g.as(ADMIN).call('bootData', {}, 'setup');
+  assert.equal(s.me.status, 200);
+  assert.equal(s.locations.status, 200);
+  assert.equal(s.walkins, null);
+  // The Admin page gets its lists with the first call, and each save answers with the new lists.
+  const a = g.as(ADMIN).call('bootData', {}, 'admin');
+  assert.equal(a.locations, null);
+  assert.equal(a.extra['/api/admin'].status, 200);
+  assert.ok(a.extra['/api/admin'].body.users.some((u) => u.email === ADMIN));
+  const saved = g.api('POST', '/api/admin/users', { email: 'new1@scarletmail.rutgers.edu', name: 'New Person' });
+  assert.equal(saved.body.ok, true);
+  assert.ok(saved.body.users.some((u) => u.email === 'new1@scarletmail.rutgers.edu'), 'the save answers with the updated list');
+  assert.equal(g.api('POST', '/api/admin/users', { email: 'bad' }).body.users, undefined, 'errors stay plain');
+  assert.equal(g.as(CONSULTANT).call('bootData', {}, 'admin').extra['/api/admin'].status, 403);
+  // The walk-in page gets the walk-in (and, for supervisors, the people list) with the first call.
+  checkIn({ netid: 'abc999', issue_type: 'Canvas' });
+  const wk = g.as(ADMIN).call('bootData', {}, 'walkin', '/w/1');
+  assert.equal(wk.extra['/api/walkins/1'].body.id, 1);
+  assert.equal(wk.extra['/api/consultants'].status, 200);
+  assert.equal(g.as(CONSULTANT).call('bootData', {}, 'walkin', '/w/1').extra['/api/consultants'], undefined);
+});
+
+test('speed: the iPad and TV screens don\'t touch the Sheet once the cache is warm', () => {
+  const { g, kiosk } = fresh();
+  g.as(ADMIN);
+  const tv = g.api('POST', '/api/tv/setup', { location_id: 1 }).device.token;
+  g.call('warm');
+  g.api('GET', '/api/kiosk/info', null, { kiosk }); // marks the iPad as seen (a write, at most every 10 min)
+  g.api('GET', '/api/tv/queue', null, { tv });
+  g.api('GET', '/api/kiosk/info', null, { kiosk }); // re-fills the cache after those writes
+  let reads = 0;
+  const tabs = new Set();
+  for (const sh of Object.values(g.book.sheets)) {
+    const orig = sh.getRange;
+    sh.getRange = (...a) => { reads++; tabs.add(sh.getName()); return orig(...a); };
+  }
+  g.state.cacheTrips = 0;
+  const info = g.api('GET', '/api/kiosk/info', null, { kiosk });
+  assert.equal(info.status, 200);
+  assert.ok(info.body.issues.length && info.body.issues.find((i) => i.help).help.qr.startsWith('<svg'));
+  assert.equal(reads, 0, 'the iPad form comes from the cache');
+  assert.ok(g.state.cacheTrips <= 4, `the iPad form takes a few cache trips, not one per tab and QR code (${g.state.cacheTrips})`);
+  g.state.cacheTrips = 0;
+  assert.equal(g.api('GET', '/api/tv/queue', null, { tv }).status, 200);
+  assert.equal(reads, 0, `the TV queue comes from the cache (${[...tabs]})`);
+  assert.ok(g.state.cacheTrips <= 4, `the TV queue takes a few cache trips (${g.state.cacheTrips})`);
+  // Even with someone signed in to Google on the iPad, the consultant list isn't looked at.
+  g.state.cacheTrips = 0;
+  g.as(CONSULTANT).api('GET', '/api/kiosk/info', null, { kiosk });
+  assert.equal(reads, 0);
+
+  // A changed issue button shows on the iPad right away.
+  g.as(ADMIN).api('POST', '/api/admin/issues', { label: 'Email', sort: 5 });
+  assert.equal(g.api('GET', '/api/kiosk/info', null, { kiosk }).body.issues[0].label, 'Email');
+  // And a changed permission form too.
+  const consent = g.api('GET', '/api/admin').body.consent;
+  g.api('POST', '/api/admin/consent', { on: false, url: consent.url, text: consent.text });
+  assert.equal(g.api('GET', '/api/kiosk/info', null, { kiosk }).body.consent, null);
 });
 
 test('tabs grow past their first 1,000 rows', () => {
@@ -245,4 +305,82 @@ test('tabs grow past their first 1,000 rows', () => {
   g.book.sheets['Walk-ins'].maxRows = 3; // header + 2 rows, so the 3rd walk-in needs more room
   for (let i = 0; i < 4; i++) assert.equal(checkIn({ netid: `abc${i + 1}`, issue_type: 'Canvas' }).status, 200);
   assert.equal(g.api('GET', '/api/walkins?view=open').body.length, 4);
+});
+
+test('speed: opening a walk-in logs the view without waiting on the Sheet, in order', () => {
+  const { g, checkIn } = fresh();
+  checkIn({ netid: 'abc123', issue_type: 'Canvas' });
+  g.as(CONSULTANT).api('GET', '/api/walkins?view=open');
+  let writes = 0;
+  for (const sh of Object.values(g.book.sheets)) {
+    const orig = sh.getRange;
+    sh.getRange = (...a) => { const r = orig(...a); const sv = r.setValues; r.setValues = (v) => { writes++; return sv(v); }; return r; };
+  }
+  const w = g.as(CONSULTANT).api('GET', '/api/walkins/1').body;
+  assert.equal(writes, 0, 'nothing written to the Sheet while the page waits');
+  assert.equal(w.activity.at(-1).text, 'Opened this walk-in', 'the view shows straight away');
+  assert.equal(g.book.sheets.Activity.getLastRow(), 2, 'only the check-in is saved so far');
+  // The next change saves the view first, so the log stays in order.
+  const claimed = g.api('POST', '/api/walkins/1/claim', {}).body;
+  assert.deepEqual(claimed.activity.map((a) => a.action), ['checked_in', 'viewed', 'claimed']);
+  assert.ok(claimed.activity.every((a) => a.id), 'all saved');
+  // Opened again within 10 minutes: not logged twice.
+  g.api('GET', '/api/walkins/1');
+  g.call('warm');
+  assert.equal(g.api('GET', '/api/walkins/1').body.activity.filter((a) => a.action === 'viewed').length, 1);
+  // The warm job saves views that are waiting when nobody changes anything.
+  g.as(ADMIN).api('GET', '/api/walkins/1');
+  g.call('warm');
+  assert.equal(g.book.sheets.Activity.getLastRow(), 5);
+});
+
+test('speed: reports for recent days come from the cache; long ranges still see everything', () => {
+  const { g, checkIn } = fresh();
+  for (let i = 0; i < 3; i++) checkIn({ netid: `abc${i + 1}`, issue_type: 'Canvas' });
+  g.as(ADMIN);
+  const to = new Date(Date.now() + 3600e3).toISOString(); // "now" can be the same millisecond as the check-ins
+  const q = '?' + new URLSearchParams({ to });
+  g.api('GET', '/api/reports' + q);
+  let reads = 0;
+  for (const sh of Object.values(g.book.sheets)) {
+    const orig = sh.getRange;
+    sh.getRange = (...a) => { reads++; return orig(...a); };
+  }
+  const r = g.api('GET', '/api/reports' + q).body;
+  assert.equal(r.totals.total, 3);
+  assert.equal(reads, 0, 'this week\'s report reads nothing from the Sheet');
+  const csv = g.api('GET', '/api/reports/export.csv' + q).text;
+  assert.match(csv, /abc3/, 'the export still has the details');
+});
+
+test('speed: the first load carries only the pages the screen needs', () => {
+  const { g } = fresh();
+  const boot = (p) => JSON.parse(/var BOOT = (.*);<\/script>/.exec(g.ctx.doGet({ parameter: p ? { p } : {} }).getContent())[1]);
+  g.as(ADMIN);
+  assert.deepEqual(Object.keys(boot('/kiosk').pages).sort(), ['kiosk', 'setup']);
+  assert.deepEqual(Object.keys(boot('/tv').pages).sort(), ['setup', 'tv']);
+  assert.deepEqual(Object.keys(boot('/dashboard').pages).sort(), ['admin', 'dashboard', 'reports', 'setup', 'walkin']);
+  assert.equal(Object.keys(boot().pages).length, 7);
+  assert.equal(Object.keys(boot('/kiosk').shared).length, 3);
+});
+
+test('reports over more than the newest 600 walk-ins read the whole tab once, then the cache', () => {
+  const { g } = fresh();
+  const old = new Date(Date.now() - 30 * 24 * 3600e3).toISOString();
+  // 620 walk-ins, the first 20 a month old (written straight into the tab, as an old Sheet would have them).
+  const sh = g.book.sheets['Walk-ins'];
+  sh.maxRows = 2000;
+  for (let i = 1; i <= 620; i++) {
+    const at = i <= 20 ? old : new Date().toISOString();
+    sh.getRange(i + 1, 1, 1, 10).setValues([[String(i), at, '1', '1', 'abc' + i, '', '', 'Canvas', '', 'resolved']]);
+  }
+  g.as(ADMIN);
+  const q = '?' + new URLSearchParams({ from: new Date(Date.now() - 60 * 24 * 3600e3).toISOString(), to: new Date(Date.now() + 3600e3).toISOString() });
+  assert.equal(g.api('GET', '/api/reports' + q).body.totals.total, 620);
+  let reads = 0;
+  const orig = sh.getRange;
+  sh.getRange = (...a) => { reads++; return orig(...a); };
+  assert.equal(g.api('GET', '/api/reports' + q).body.totals.total, 620);
+  assert.equal(reads, 0, 'the second look comes from the cache');
+  assert.match(g.api('GET', '/api/reports/export.csv' + q).text, /abc1,/, 'the export reads the details from the Sheet');
 });

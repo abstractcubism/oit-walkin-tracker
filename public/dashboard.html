@@ -208,7 +208,15 @@ async function refresh() {
   if (prefs.loc && !locs.some((l) => String(l.id) === String(prefs.loc))) prefs.loc = '';
   all = await today;
   render();
-  setInterval(() => refresh().catch(() => {}), 5000);
+  // Every 5 seconds while the queue is on screen. In a background tab it slows to every 30
+  // seconds, unless the new walk-in sound is on (people rely on it while working in other tabs),
+  // and catches up the moment the tab is shown again.
+  let last = Date.now();
+  const poll = () => { last = Date.now(); refresh().catch(() => {}); };
+  setInterval(() => {
+    if (!document.hidden || prefs.sound || Date.now() - last >= 30000) poll();
+  }, 5000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - last > 5000) poll(); });
 })();
 </script>
 </body>

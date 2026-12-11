@@ -61,16 +61,34 @@ function signOutToGoogle(code, file) {
   return code.split(SIGN_OUT).join('APP.signOut();');
 }
 
+// Smaller pages: comment-only lines dropped from scripts (blank lines are kept, as they may be
+// inside a multi-line string), comments and extra spaces from the
+// stylesheet. Only whole lines that are comments are dropped, so code is never touched.
+const slimJs = (js) => js.split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
+const slimCss = (css) => css.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\s*\n\s*/g, '\n').replace(/\n+/g, '\n').trim();
+// Apps Script drops HTML comments from files it serves; do the same before bundling.
+const noComments = (h) => h.replace(/<!--[\s\S]*?-->/g, '');
+
+// What the first load carries, by the screen it opens on (see doGet in Main.js). An iPad or TV
+// gets only its own page and setup (for the 3-second hold); staff get the staff pages.
+const BUNDLES = {
+  all: Object.keys(PAGES),
+  staff: ['setup', 'dashboard', 'walkin', 'reports', 'admin'],
+  kiosk: ['kiosk', 'setup'],
+  tv: ['tv', 'setup'],
+};
+const bootSafe = (s) => s.replace(/<\//g, '<\\/').replace(/<!--/g, '<\\u0021--');
+
 function build() {
   fs.rmSync(out, { recursive: true, force: true });
   fs.mkdirSync(out, { recursive: true });
 
-  const css = read(path.join(pub, 'app.css'));
+  const css = slimCss(read(path.join(pub, 'app.css')));
   const logo = 'data:image/svg+xml;base64,' + fs.readFileSync(path.join(pub, 'brand', 'rutgers-logo.svg')).toString('base64');
   let common = read(path.join(pub, 'common.js'));
   common = common.replace("const BRAND_SRC = '/brand/rutgers-logo.svg';", `const BRAND_SRC = '${logo}';`);
-  common = adaptJs(signOutToGoogle(common, 'common.js'));
-  const icons = read(path.join(pub, 'icons.js'));
+  common = slimJs(adaptJs(signOutToGoogle(common, 'common.js')));
+  const icons = slimJs(read(path.join(pub, 'icons.js')));
 
   // The stylesheet, common.js (with the logo) and icons are the same in every page, so they're
   // kept once (shared_*.html) and pages hold a plain-text marker (not an HTML comment: Apps Script strips those); the shell (and page() in Main.js) puts
@@ -90,8 +108,18 @@ function build() {
     html = html.replace('<script src="/icons.js"></script>', '@@SHARED:icons@@');
     if (/(src|href)="\/(app\.css|common\.js|icons\.js)"/.test(html)) throw new Error(`${file}: asset not inlined`);
     // Adapt the page's own inline scripts (the ones without a src).
-    html = html.replace(/<script>([\s\S]*?)<\/script>/g, (m, js) => `<script>${adaptJs(js)}</script>`);
+    html = html.replace(/<script>([\s\S]*?)<\/script>/g, (m, js) => `<script>${slimJs(adaptJs(js))}</script>`);
+    html = html.replace(/<style>([\s\S]*?)<\/style>/g, (m, c) => `<style>${slimCss(c)}</style>`);
     fs.writeFileSync(path.join(out, `page_${name}.html`), html);
+  }
+
+  // The first-load bundles: each one file, so doGet reads one file instead of ten.
+  const sharedOut = {};
+  for (const k of Object.keys(shared)) sharedOut[k] = noComments(shared[k]);
+  for (const [kind, names] of Object.entries(BUNDLES)) {
+    const pages = {};
+    for (const n of names) pages[n] = noComments(read(path.join(out, `page_${n}.html`)));
+    fs.writeFileSync(path.join(out, `boot_${kind}.html`), bootSafe(JSON.stringify({ pages, shared: sharedOut })));
   }
 
   for (const f of fs.readdirSync(src)) fs.copyFileSync(path.join(src, f), path.join(out, f));
@@ -102,4 +130,4 @@ function build() {
 }
 
 if (require.main === module) console.log(`Built ${build()}`);
-module.exports = { build, adaptJs, PAGES, SHARED: ['css', 'common', 'icons'] };
+module.exports = { build, adaptJs, PAGES, BUNDLES, SHARED: ['css', 'common', 'icons'] };

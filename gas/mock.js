@@ -73,7 +73,7 @@ function createGas(opts = {}) {
   const book = makeBook();
   const props = Object.assign({}, opts.props || {});
   const cache = new Map();
-  const state = { user: opts.user || '', fetch: opts.fetch || (() => ({ code: 200, body: '{"ok":true}' })), fetches: [], triggers: [] };
+  const state = { user: opts.user || '', fetch: opts.fetch || (() => ({ code: 200, body: '{"ok":true}' })), fetches: [], triggers: [], cacheTrips: 0 };
   const htmlOut = (content) => {
     const o = { getContent: () => content, setTitle: () => o, addMetaTag: () => o, setFaviconUrl: () => o };
     return o;
@@ -90,9 +90,10 @@ function createGas(opts = {}) {
     },
     LockService: { getScriptLock: () => ({ tryLock: () => true, waitLock() {}, releaseLock() {} }) },
     CacheService: {
+      // state.cacheTrips counts calls, as each is one trip to Google's cache in the real thing.
       getScriptCache: () => ({
-        get: (k) => (cache.has(k) ? cache.get(k) : null),
-        getAll: (ks) => Object.fromEntries(ks.filter((k) => cache.has(k)).map((k) => [k, cache.get(k)])),
+        get: (k) => (state.cacheTrips++, cache.has(k) ? cache.get(k) : null),
+        getAll: (ks) => (state.cacheTrips++, Object.fromEntries(ks.filter((k) => cache.has(k)).map((k) => [k, cache.get(k)]))),
         put: (k, v) => {
           if (String(v).length > 100000) throw new Error('Argument too large');
           cache.set(k, String(v));

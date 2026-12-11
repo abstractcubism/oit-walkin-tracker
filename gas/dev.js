@@ -7,8 +7,6 @@
 // You're signed in as DEV_USER (default test-admin@scarletmail.rutgers.edu, an admin).
 // Open /as?email=someone@scarletmail.rutgers.edu to act as someone else. Slack is off.
 const http = require('http');
-const fs = require('fs');
-const path = require('path');
 const { build } = require('./build');
 const { createGas } = require('./mock');
 
@@ -80,8 +78,10 @@ function start(port = PORT) {
       return;
     }
     if (url.pathname === '/') {
-      const boot = gas.as(email).call('bootJson');
-      const shell = fs.readFileSync(path.join(dist, 'Shell.html'), 'utf8').replace('<script>', prelude + '<script>').replace('<?!= boot ?>', () => boot);
+      gas.as(email);
+      gas.ctx.appConfig.cached = null;
+      const html = gas.ctx.doGet({ parameter: Object.fromEntries(url.searchParams) }).getContent();
+      const shell = html.replace('<script>', prelude + '<script>');
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       return res.end(shell);
     }

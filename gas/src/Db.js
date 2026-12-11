@@ -46,15 +46,46 @@ const Db = (() => {
   let book = null;
   const mem = {}; // table name -> rows, for this request only
   const dirty = {}; // tabs changed in this request, whose cache version is bumped once saved
+  const vers = {}; // table name -> cache version, looked up once per request
   let inLock = false;
 
   // ---------- Shared cache ----------
   const cache = () => CacheService.getScriptCache();
   function version(name) {
+    if (vers[name]) return vers[name];
     const c = cache();
     let v = c.get('v:' + name);
     if (!v) { v = Utilities.getUuid().slice(0, 8); c.put('v:' + name, v, CACHE_SECONDS); }
+    vers[name] = v;
     return v;
+  }
+
+  // Each cache trip takes tens of milliseconds, so a request that needs several tabs gets them
+  // all in two trips (their versions, then their rows) instead of two trips per tab.
+  // want: table names, or 'walkins:600' for a table's newest rows. Anything not in the cache is
+  // left for read() to fetch from the Sheet as usual.
+  function prime(want) {
+    const list = want.map((w) => { const [name, n] = String(w).split(':'); return { name, recent: n ? Number(n) : 0, key: w }; })
+      .filter((x) => CACHED[x.name] && (!BIG[x.name] || x.recent) && !dirty[x.name] && !mem[x.key] && !mem[x.name]);
+    if (!list.length) return;
+    const c = cache();
+    const names = list.map((x) => x.name).filter((n, i, a) => a.indexOf(n) === i && !vers[n]);
+    if (names.length) {
+      const got = c.getAll(names.map((n) => 'v:' + n));
+      const fresh = {};
+      names.forEach((n) => {
+        vers[n] = got['v:' + n] || (fresh['v:' + n] = Utilities.getUuid().slice(0, 8));
+      });
+      if (Object.keys(fresh).length) c.putAll(fresh, CACHE_SECONDS);
+    }
+    const ckeys = list.map((x) => `t:${x.key}:${vers[x.name]}`);
+    const heads = c.getAll(ckeys);
+    list.forEach((x, i) => {
+      const head = heads[ckeys[i]];
+      if (head == null) return;
+      if (head.indexOf('parts:') !== 0) mem[x.key] = JSON.parse(head);
+      else { const hit = cacheGet(ckeys[i]); if (hit) mem[x.key] = hit; }
+    });
   }
   // Values over 100 KB don't fit in one cache entry, so big ones are split.
   function cacheGet(key) {
@@ -85,7 +116,7 @@ const Db = (() => {
     if (!names.length) return;
     const c = cache();
     const next = {};
-    names.forEach((n) => { next['v:' + n] = Utilities.getUuid().slice(0, 8); delete dirty[n]; });
+    names.forEach((n) => { next['v:' + n] = vers[n] = Utilities.getUuid().slice(0, 8); delete dirty[n]; });
     c.putAll(next, CACHE_SECONDS);
   }
 
@@ -146,14 +177,22 @@ const Db = (() => {
 
   const forget = (name) => Object.keys(mem).forEach((k) => { if (k === name || k.indexOf(name + ':') === 0) delete mem[k]; });
 
+  // Each call to the Sheet is a trip to Google, so sizes learned once are kept for the request.
+  const maxRows = {};
+  const lastRows = {};
+
   function write(name, rowNumber, o) {
     const values = [toValues(name, o)];
     const sh = sheet(name);
-    // Tabs start with 1,000 rows; add room (as plain text) when they fill up.
-    const max = sh.getMaxRows();
-    if (rowNumber > max) {
-      sh.insertRowsAfter(max, Math.max(500, rowNumber - max));
-      sh.getRange(max + 1, 1, sh.getMaxRows() - max, values[0].length).setNumberFormat('@');
+    // Tabs start with 1,000 rows; add room (as plain text) when they fill up. Only new rows
+    // (past the last one) can need it, so updates skip the check.
+    if (rowNumber > (lastRows[name] || 0)) {
+      const max = maxRows[name] || (maxRows[name] = sh.getMaxRows());
+      if (rowNumber > max) {
+        sh.insertRowsAfter(max, Math.max(500, rowNumber - max));
+        maxRows[name] = sh.getMaxRows();
+        sh.getRange(max + 1, 1, maxRows[name] - max, values[0].length).setNumberFormat('@');
+      }
     }
     sh.getRange(rowNumber, 1, 1, values[0].length).setValues(values);
     dirty[name] = true;
@@ -161,20 +200,21 @@ const Db = (() => {
   }
 
   // Ids only ever grow, and new rows go at the bottom, so the next id is the last row's id + 1.
-  function nextId(name) {
-    const sh = sheet(name);
-    const last = sh.getLastRow();
-    if (last < 2) return 1;
-    return Number(sh.getRange(last, 1).getValue() || 0) + 1;
-  }
-
+  // The last row and its id are asked of the Sheet once per locked request, then counted here.
+  const lastIds = {};
   function insert(name, o) {
     const t = TABLES[name];
     const row = Object.assign({}, o);
-    if (t.cols[0] === 'id') row.id = nextId(name);
     const sh = sheet(name);
-    const at = sh.getLastRow() + 1;
+    if (!(name in lastRows)) lastRows[name] = sh.getLastRow();
+    const at = lastRows[name] + 1;
+    if (t.cols[0] === 'id') {
+      if (!(name in lastIds)) lastIds[name] = at > 2 ? Number(sh.getRange(at - 1, 1).getValue() || 0) : 0;
+      row.id = lastIds[name] + 1;
+      lastIds[name] = row.id;
+    }
     write(name, at, row);
+    lastRows[name] = at;
     forget(name);
     row._row = at;
     return row;
@@ -197,10 +237,10 @@ const Db = (() => {
     if (!lock.tryLock(20000)) throw new Error('The app is busy. Try again in a moment.');
     inLock = true;
     try {
-      Object.keys(mem).forEach((k) => delete mem[k]); // re-read inside the lock
-      const out = fn();
-      SpreadsheetApp.flush();
-      return out;
+      // Re-read inside the lock, versions too, so a change someone saved a moment ago is seen.
+      resetCache();
+      flushViews(); // walk-in views waiting in the cache go first, so the log stays in order
+      return fn();
     } finally {
       // Only now are the changes in the Sheet, so only now may others re-read them into the cache.
       try { SpreadsheetApp.flush(); bumpVersions(); } finally {
@@ -243,9 +283,9 @@ const Db = (() => {
   }
 
   // Start of a request: forget anything read before (Apps Script normally starts fresh anyway).
-  const resetCache = () => Object.keys(mem).forEach((k) => delete mem[k]);
+  const resetCache = () => [mem, vers, maxRows, lastRows, lastIds].forEach((o) => Object.keys(o).forEach((k) => delete o[k]));
 
-  return { read, insert, update, find, byId, locked, getSetting, setSetting, ensureTabs, spreadsheet, forget, resetCache };
+  return { read, prime, version, cacheGet, cachePut, insert, update, find, byId, locked, getSetting, setSetting, ensureTabs, spreadsheet, forget, resetCache };
 })();
 
 const nowIso = () => new Date().toISOString();
