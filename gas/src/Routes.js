@@ -313,7 +313,7 @@ const ROUTES = {
   }],
 
   'GET reports/export.csv': ['sup', ({ q }) => {
-    const sel = reportRows(q);
+    const sel = reportRows(q, true);
     const cols = ['id', 'created_at', 'location', 'netid', 'name', 'email', 'issue_type', 'description', 'status',
       'claimed_by', 'claimed_at', 'ticket', 'closed_at', 'closed_by', 'close_reason', 'notes', 'consent', 'consent_at', 'consent_by'];
     const cell = (v) => {
@@ -491,13 +491,31 @@ function saveRow(table, col, max, body, extra) {
   });
 }
 
-function reportRows(q) {
+// The walk-ins a report covers. Walk-ins are added in time order, so when the range starts
+// after the oldest of the newest 600 (the usual "this week"), those cached rows are all it needs
+// and the Sheet isn't read at all. Longer ranges read the whole tab; for the on-screen report
+// (not the CSV export) that read is kept in the shared cache without personal details, so
+// changing filters or reopening the page doesn't read it again until a walk-in changes.
+const REPORT_COLS = ['id', 'created_at', 'location_id', 'issue_type', 'status', 'claimed_by', 'claimed_at', 'closed_at', 'closed_by', 'close_reason'];
+function reportSource(from, full) {
+  const recent = Db.read('walkins', RECENT_ROWS);
+  if (recent.length < RECENT_ROWS || (recent.length && recent[0].created_at <= from)) return recent;
+  if (full) return Db.read('walkins');
+  const key = 'rep:' + Db.version('walkins');
+  const hit = Db.cacheGet(key);
+  if (hit) return hit.map((v) => { const o = {}; REPORT_COLS.forEach((k, i) => { o[k] = v[i]; }); return o; });
+  const rows = Db.read('walkins');
+  Db.cachePut(key, rows.map((w) => REPORT_COLS.map((k) => w[k])));
+  return rows;
+}
+
+function reportRows(q, full) {
   const from = q.from && !isNaN(Date.parse(q.from)) ? new Date(q.from).toISOString() : new Date(Date.now() - 7 * 24 * 3600e3).toISOString();
   const to = q.to && !isNaN(Date.parse(q.to)) ? new Date(q.to).toISOString() : new Date().toISOString();
   const lid = Number(q.location);
   const loc = Number.isInteger(lid) && lid > 0 ? lid : null;
-  const rows = Db.read('walkins').filter((w) => w.created_at >= from && w.created_at < to && (!loc || w.location_id === loc));
-  return { from, to, loc, rows };
+  const pick = (w) => w.created_at >= from && w.created_at < to && (!loc || w.location_id === loc);
+  return { from, to, loc, rows: reportSource(from, full).filter(pick) };
 }
 
 function linkDevice(kind, body, ctx) {

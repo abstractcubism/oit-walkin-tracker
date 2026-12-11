@@ -41,20 +41,47 @@ function recordEvent(walkinId, action, opts) {
   Db.insert('events', { walkin_id: Number(walkinId), at: nowIso(), actor: o.actor || null, via: o.via || 'dashboard', action, detail: o.detail == null ? null : String(o.detail) });
 }
 
-// Opening a walk-in is logged once per person per 10 minutes. A note in the shared cache
-// skips the locked check on reopens, so the walk-in page doesn't wait for a save each time.
+// Opening a walk-in is logged once per person per 10 minutes. Saving a row to the Sheet takes
+// about a second, so the walk-in page doesn't wait for it: the view goes on a short list in the
+// shared cache, and that list is saved to the Activity tab before the next change anyone makes
+// (so the log stays in order) or by the 5-minute warm job, whichever comes first. The walk-in
+// page shows listed views straight away. A note in the cache skips all this on reopens.
+const VIEW_QUEUE = 'viewq';
+
 function noteView(walkinId, actor) {
   const c = CacheService.getScriptCache();
   const key = `view:${Number(walkinId)}:${actor}`;
   if (c.get(key)) return;
-  Db.locked(() => recordView(walkinId, actor));
+  const lock = LockService.getScriptLock();
+  if (lock.tryLock(5000)) {
+    try {
+      const q = JSON.parse(c.get(VIEW_QUEUE) || '[]');
+      q.push({ walkin_id: Number(walkinId), actor, at: nowIso() });
+      c.put(VIEW_QUEUE, JSON.stringify(q), CACHE_SECONDS);
+    } finally { lock.releaseLock(); }
+  } else {
+    Db.locked(() => recordView(walkinId, actor, nowIso())); // very busy: save it now instead
+  }
   c.put(key, '1', VIEW_QUIET_MINUTES * 60);
 }
 
-function recordView(walkinId, actor) {
-  const since = new Date(Date.now() - VIEW_QUIET_MINUTES * 60e3).toISOString();
-  const recent = Db.read('events', 400).some((e) => e.walkin_id === Number(walkinId) && e.actor === actor && e.at >= since);
-  if (!recent) recordEvent(walkinId, 'viewed', { actor });
+// Views waiting to be saved. Read-only; safe outside the lock.
+const pendingViews = () => JSON.parse(CacheService.getScriptCache().get(VIEW_QUEUE) || '[]');
+
+// Save waiting views to the Activity tab. Only call while holding the script lock (Db.locked
+// does this first thing).
+function flushViews() {
+  const c = CacheService.getScriptCache();
+  const q = JSON.parse(c.get(VIEW_QUEUE) || '[]');
+  if (!q.length) return;
+  q.forEach((v) => recordView(v.walkin_id, v.actor, v.at));
+  c.remove(VIEW_QUEUE);
+}
+
+function recordView(walkinId, actor, at) {
+  const since = new Date(Date.parse(at) - VIEW_QUIET_MINUTES * 60e3).toISOString();
+  const recent = Db.read('events', 400).some((e) => e.walkin_id === Number(walkinId) && e.actor === actor && e.at >= since && e.at <= at);
+  if (!recent) Db.insert('events', { walkin_id: Number(walkinId), at, actor, via: 'dashboard', action: 'viewed', detail: null });
 }
 
 const CONSENT_TEXT = {
@@ -92,6 +119,7 @@ function activityFor(walkinId) {
   const id = Number(walkinId);
   let events = Db.read('events', 3000).filter((e) => e.walkin_id === id);
   if (!events.length || events[0].action !== 'checked_in') events = Db.read('events').filter((e) => e.walkin_id === id);
+  pendingViews().filter((v) => v.walkin_id === id).forEach((v) => events.push(Object.assign({ id: null, via: 'dashboard', action: 'viewed', detail: null }, v)));
   return events.map((e) => ({
     id: e.id, at: e.at, actor: e.actor, actor_name: e.actor ? userName(e.actor) : null,
     via: e.via, action: e.action, detail: e.detail, text: describeEvent(e),

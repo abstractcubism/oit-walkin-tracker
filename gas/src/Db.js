@@ -177,14 +177,22 @@ const Db = (() => {
 
   const forget = (name) => Object.keys(mem).forEach((k) => { if (k === name || k.indexOf(name + ':') === 0) delete mem[k]; });
 
+  // Each call to the Sheet is a trip to Google, so sizes learned once are kept for the request.
+  const maxRows = {};
+  const lastRows = {};
+
   function write(name, rowNumber, o) {
     const values = [toValues(name, o)];
     const sh = sheet(name);
-    // Tabs start with 1,000 rows; add room (as plain text) when they fill up.
-    const max = sh.getMaxRows();
-    if (rowNumber > max) {
-      sh.insertRowsAfter(max, Math.max(500, rowNumber - max));
-      sh.getRange(max + 1, 1, sh.getMaxRows() - max, values[0].length).setNumberFormat('@');
+    // Tabs start with 1,000 rows; add room (as plain text) when they fill up. Only new rows
+    // (past the last one) can need it, so updates skip the check.
+    if (rowNumber > (lastRows[name] || 0)) {
+      const max = maxRows[name] || (maxRows[name] = sh.getMaxRows());
+      if (rowNumber > max) {
+        sh.insertRowsAfter(max, Math.max(500, rowNumber - max));
+        maxRows[name] = sh.getMaxRows();
+        sh.getRange(max + 1, 1, maxRows[name] - max, values[0].length).setNumberFormat('@');
+      }
     }
     sh.getRange(rowNumber, 1, 1, values[0].length).setValues(values);
     dirty[name] = true;
@@ -192,20 +200,21 @@ const Db = (() => {
   }
 
   // Ids only ever grow, and new rows go at the bottom, so the next id is the last row's id + 1.
-  function nextId(name) {
-    const sh = sheet(name);
-    const last = sh.getLastRow();
-    if (last < 2) return 1;
-    return Number(sh.getRange(last, 1).getValue() || 0) + 1;
-  }
-
+  // The last row and its id are asked of the Sheet once per locked request, then counted here.
+  const lastIds = {};
   function insert(name, o) {
     const t = TABLES[name];
     const row = Object.assign({}, o);
-    if (t.cols[0] === 'id') row.id = nextId(name);
     const sh = sheet(name);
-    const at = sh.getLastRow() + 1;
+    if (!(name in lastRows)) lastRows[name] = sh.getLastRow();
+    const at = lastRows[name] + 1;
+    if (t.cols[0] === 'id') {
+      if (!(name in lastIds)) lastIds[name] = at > 2 ? Number(sh.getRange(at - 1, 1).getValue() || 0) : 0;
+      row.id = lastIds[name] + 1;
+      lastIds[name] = row.id;
+    }
     write(name, at, row);
+    lastRows[name] = at;
     forget(name);
     row._row = at;
     return row;
@@ -230,9 +239,8 @@ const Db = (() => {
     try {
       // Re-read inside the lock, versions too, so a change someone saved a moment ago is seen.
       resetCache();
-      const out = fn();
-      SpreadsheetApp.flush();
-      return out;
+      flushViews(); // walk-in views waiting in the cache go first, so the log stays in order
+      return fn();
     } finally {
       // Only now are the changes in the Sheet, so only now may others re-read them into the cache.
       try { SpreadsheetApp.flush(); bumpVersions(); } finally {
@@ -275,9 +283,9 @@ const Db = (() => {
   }
 
   // Start of a request: forget anything read before (Apps Script normally starts fresh anyway).
-  const resetCache = () => [mem, vers].forEach((o) => Object.keys(o).forEach((k) => delete o[k]));
+  const resetCache = () => [mem, vers, maxRows, lastRows, lastIds].forEach((o) => Object.keys(o).forEach((k) => delete o[k]));
 
-  return { read, prime, version, insert, update, find, byId, locked, getSetting, setSetting, ensureTabs, spreadsheet, forget, resetCache };
+  return { read, prime, version, cacheGet, cachePut, insert, update, find, byId, locked, getSetting, setSetting, ensureTabs, spreadsheet, forget, resetCache };
 })();
 
 const nowIso = () => new Date().toISOString();

@@ -21,46 +21,40 @@ function doGet(e) {
     return HtmlService.createHtmlOutput('<p style="font:16px sans-serif;margin:2em">Open the walk-in tracker from the staff link while signed in to your Rutgers Google account.</p>')
       .setTitle('OIT Walk-ins');
   }
-  const t = HtmlService.createTemplateFromFile('Shell');
-  t.boot = bootJson();
-  return t.evaluate()
+  // The shell with the pages for the screen being opened, ready-made by gas/build.js: two file
+  // reads, no template to run, and an iPad or TV gets only its own page (about half the size).
+  const t0 = Date.now();
+  const p = String((e && e.parameter && e.parameter.p) || '');
+  // Setup (and an address with no page) can lead anywhere, so those get every page.
+  const kind = /^\/kiosk/.test(p) ? 'kiosk' : /^\/tv/.test(p) ? 'tv' : p && p !== '/' && !/^\/setup/.test(p) ? 'staff' : 'all';
+  const html = pageFile('Shell').replace('@@BOOT@@', () => pageFile('boot_' + kind));
+  console.log('doGet ' + kind + ' ' + (Date.now() - t0) + ' ms');
+  return HtmlService.createHtmlOutput(html)
     .setTitle('OIT Walk-ins')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1, viewport-fit=cover');
-}
-
-// Sent with the first load: every page's HTML, so moving between pages needs no trip to the
-// server. It doesn't touch the Sheet, so the page shows as soon as Google starts the script.
-// Escaped so it can sit inside a <script> tag.
-function bootJson() {
-  const t0 = Date.now();
-  const pages = {};
-  PAGES.forEach((n) => { pages[n] = pageFile('page_' + n); });
-  const shared = {};
-  SHARED.forEach((k) => { shared[k] = pageFile('shared_' + k); });
-  console.log('doGet ' + (Date.now() - t0) + ' ms');
-  // Only "</" and "<!--" could end or confuse the script tag; escaping just those (not every "<")
-  // keeps the page small.
-  return JSON.stringify({ pages, shared }).replace(/<\//g, '<\\/').replace(/<!--/g, '<\\u0021--');
 }
 
 // Asked for once, right after the page shows, with only what the opening page needs, in one
 // trip instead of several. The iPad and TV screens need none of it (they ask for their own form or
 // queue), so the shell doesn't call this for them. page: the page being opened ('dashboard', ...).
 const BOOT_NEEDS = {
-  setup: ['me', 'locations'], dashboard: ['me', 'locations', 'walkins'], walkin: ['me'],
+  setup: ['me', 'locations'], dashboard: ['me', 'locations', 'walkins'], walkin: ['me', 'walkin'],
   reports: ['me', 'locations'], admin: ['me', 'admin'],
 };
-function bootData(tokens, page) {
+// path: the page's address (for the walk-in page, which walk-in). Other answers the page will ask
+// for come back in `extra`, by their API path, so the page draws after this one call.
+function bootData(tokens, page, path) {
   const t0 = Date.now();
   Db.resetCache();
   try {
     const needs = BOOT_NEEDS[page] || ['me', 'locations', 'walkins']; // older shells send no page
     const ctx = callerContext(tokens || {});
-    Db.prime(primeFor(needs.indexOf('walkins') >= 0 ? '/api/walkins' : '/api/me'));
+    Db.prime(primeFor(needs.indexOf('walkins') >= 0 ? '/api/walkins' : needs.indexOf('walkin') >= 0 ? '/api/walkins/0' : '/api/me'));
     const me = routeApi('GET', '/api/me', null, ctx);
     let locations = null;
     let walkins = null;
-    let admin = null;
+    const extra = {};
+    const add = (p) => { const r = routeApi('GET', p, null, ctx); r.at = new Date().toISOString(); extra[p] = r; };
     if (me.status === 200) {
       if (needs.indexOf('locations') >= 0) locations = routeApi('GET', '/api/locations', null, ctx);
       // (A browser that is also an iPad or TV asks for the queue itself; see the shell.)
@@ -68,13 +62,16 @@ function bootData(tokens, page) {
         walkins = routeApi('GET', '/api/walkins', null, ctx); // newest day, plus anything still open
         walkins.at = new Date().toISOString();
       }
-      // The Admin page's lists come along too, so it draws after this one call.
-      if (needs.indexOf('admin') >= 0) {
-        admin = routeApi('GET', '/api/admin', null, ctx);
-        admin.at = new Date().toISOString();
+      // The Admin page's lists.
+      if (needs.indexOf('admin') >= 0) add('/api/admin');
+      // The walk-in (opening it is logged as usual), and for supervisors the people to assign it to.
+      const wid = /^\/w\/(\d+)$/.exec(String(path || ''));
+      if (needs.indexOf('walkin') >= 0 && wid) {
+        add('/api/walkins/' + wid[1]);
+        if (isSupervisorRole(ctx.user.role)) add('/api/consultants');
       }
     }
-    return { me, locations, walkins, admin };
+    return { me, locations, walkins, extra };
   } finally {
     console.log('bootData ' + (page || '') + ' ' + (Date.now() - t0) + ' ms');
   }
@@ -86,7 +83,7 @@ const SMALL_TABS = ['users', 'locations', 'issues', 'devices', 'settings'];
 function primeFor(path) {
   const p = String(path).split('?')[0];
   if (/^\/api\/walkins\/\d+$/.test(p)) return SMALL_TABS.concat(['walkins:' + RECENT_ROWS, 'events:3000']);
-  if (/^\/api\/(walkins|tv\/queue)/.test(p)) return SMALL_TABS.concat(['walkins:' + RECENT_ROWS]);
+  if (/^\/api\/(walkins|tv\/queue|reports)/.test(p)) return SMALL_TABS.concat(['walkins:' + RECENT_ROWS]);
   return SMALL_TABS;
 }
 
@@ -119,6 +116,7 @@ function apiCall(method, path, body, tokens) {
 // the shared cache, so the first person after a quiet spell doesn't wait for the Sheet.
 function warm() {
   Db.resetCache();
+  if (pendingViews().length) Db.locked(() => {}); // saves walk-in views waiting in the cache
   ['users', 'locations', 'issues', 'devices', 'settings'].forEach((n) => Db.read(n));
   Db.read('walkins', RECENT_ROWS);
   Db.read('events', 3000);

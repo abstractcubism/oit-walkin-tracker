@@ -107,7 +107,9 @@ and pick *Version: New version*. Until then the links keep running the old code.
   The pages themselves come with the first load. Each screen only asks for what it shows: the
   iPad and TV skip the sign-in check and ask once for their form or queue, and the queue,
   TV and iPad form are served from Apps Script's shared cache, so they don't read the Sheet
-  unless something just changed. The *Executions* page in the editor shows how long each call took.
+  unless something just changed. Opening the queue, a walk-in or Admin takes one call. Opening a
+  walk-in is logged in the background (saved before the next change, or within 5 minutes). The
+  *Executions* page in the editor shows how long each call took.
 - **The queue, the TV and Slack** look at the newest 600 walk-ins; reports read them all.
 - **Personal details** are erased from the Sheet after `RETENTION_DAYS` (default 90), but the
   Sheet's version history still has them. Keep the Sheet shared with as few people as possible.
