@@ -110,6 +110,23 @@ function slackSend(id) {
   }
 }
 
+// Run once from the Apps Script editor (pick slackTestPost, press Run) after pasting the Slack
+// keys into Script Properties. Posts one short test message, so you can see it reaches the channel.
+function slackTestPost() {
+  const mode = slackMode();
+  if (mode === 'off') throw new Error('Slack is off. Add SLACK_WEBHOOK_URL (or the bot keys) in Project Settings > Script Properties first.');
+  const msg = { text: `:white_check_mark: Walk-in tracker test post. New walk-ins will show up here with the NetID and a link: ${appConfig().appUrl}` };
+  if (mode === 'bot') {
+    slackApi('chat.postMessage', Object.assign({ channel: appConfig().slackChannel, unfurl_links: false }, msg));
+  } else {
+    const r = UrlFetchApp.fetch(appConfig().slackWebhookUrl, { method: 'post', contentType: 'application/json', payload: JSON.stringify(msg), muteHttpExceptions: true });
+    // Slack answers a bad webhook with a short reason (no_service, channel_is_archived, ...).
+    if (r.getResponseCode() >= 300) throw new Error(`Slack said ${r.getResponseCode()} ${r.getContentText()}`);
+  }
+  console.log(`Slack test post sent (${mode}).`);
+  return 'sent';
+}
+
 // Bring an existing post up to date after any change.
 function slackRefresh(id) {
   if (slackMode() !== 'bot') return;

@@ -53,7 +53,21 @@ belong to whoever creates them, and the app runs as that account.
 
 ### Slack (optional)
 
-Consultants can Claim, type the INC and Resolve right in the Slack post.
+**Simplest: incoming webhook (post only).** Each new walk-in is posted with the location, the
+NetID, the issue and a link to that walk-in. No buttons; Claim and the INC happen on the dashboard.
+
+1. In Apps Script: *Project Settings > Script Properties > Add script property*, name
+   `SLACK_WEBHOOK_URL`, value the `https://hooks.slack.com/services/...` link. Treat the link as a
+   password: anyone who has it can post to the channel. Don't put it in the Sheet, the repo or chat.
+2. Check `APP_URL` is set to the staff web app link (ends in `/exec`), so the walk-in links work.
+3. In the editor, pick `slackTestPost` and press **Run**. One test message should show up in the
+   channel. If it fails, the log shows Slack's reason (`no_service` means the webhook was removed).
+
+New walk-ins post from then on; no new deployment is needed. A failed post is retried every
+5 minutes (the `slackRetry` trigger from `setupApp`).
+
+**Full: Slack app with buttons.** Consultants can Claim, type the INC and Resolve right in the
+Slack post. If the bot keys below are set, they're used instead of the webhook.
 
 1. Create a Slack app from this manifest (*Create New App > From a manifest*), then install it and
    invite the bot to the walk-ins channel:
@@ -81,8 +95,6 @@ Consultants can Claim, type the INC and Resolve right in the Slack post.
    - `SLACK_CHANNEL`: the channel's ID (channel details, at the bottom, `C0...`)
    - `SLACK_VERIFICATION_TOKEN`: *Basic Information > App Credentials > Verification Token*
    - `SLACK_TEAM_ID`: the Slack workspace ID (`T0...`), so only clicks from that workspace count
-
-   Or, for a post-only Slack message with a link and no buttons, set just `SLACK_WEBHOOK_URL`.
 
 The post: NetID, issue, a link to the walk-in, and **Claim**. After Claim it shows who has it, a
 ServiceNow ticket box (type the INC, press Enter) and **Resolve**. Changes made on the dashboard

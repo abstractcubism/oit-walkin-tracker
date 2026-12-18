@@ -171,6 +171,25 @@ test('Slack outage: walk-in is saved, post retried later', () => {
   assert.equal(g.book.sheets['Walk-ins'].rows[1][20], 'sent');
 });
 
+test('Slack webhook: post-only message with the NetID and a link to the walk-in, and a test post', () => {
+  const HOOK = 'https://hooks.example.test/services/T/B/x';
+  const { g, checkIn } = fresh({ SLACK_WEBHOOK_URL: HOOK });
+  checkIn({ netid: 'abc123', issue_type: 'Printing' });
+  const post = g.state.fetches.find((f) => f.url === HOOK);
+  assert.ok(post, 'posted to the webhook');
+  const blocks = JSON.stringify(post.body.blocks);
+  assert.match(blocks, /abc123/, 'NetID in the post');
+  assert.match(blocks, /exec\?p=%2Fw%2F1/, 'link to the walk-in');
+  assert.equal(post.body.blocks.some((b) => b.type === 'actions' || b.type === 'input'), false, 'no buttons');
+  assert.equal(g.state.fetches.some((f) => /slack\.com\/api/.test(f.url)), false, 'no Slack API calls');
+  assert.equal(g.book.sheets['Walk-ins'].rows[1][20], 'sent');
+
+  assert.equal(g.call('slackTestPost'), 'sent');
+  assert.match(g.state.fetches.at(-1).body.text, /test post/);
+  g.state.fetch = () => ({ code: 404, body: 'no_service' });
+  assert.throws(() => g.call('slackTestPost'), /404 no_service/);
+});
+
 test('retention erases personal details from old closed walk-ins', () => {
   const { g, checkIn } = fresh({ RETENTION_DAYS: '1' });
   checkIn({ netid: 'abc123', issue_type: 'Canvas', description: 'my laptop' });
